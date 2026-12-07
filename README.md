@@ -3,7 +3,8 @@
 A multiplayer Vocaloid music quiz for playing with friends. Everyone hears the same clip, then picks the song from a dropdown before the others do. The flow is like Anime Music Quiz, with its own look.
 
 - **Points ladder:** the highest total after N songs wins.
-- **Battle royale:** lives and eliminations (the rules come from Mangadle).
+- **Battle royale:** miss a song and you lose a life (AMQ style). Last one standing wins.
+- **Speed royale:** every few songs the lowest scorer loses a life, so speed matters (the rules come from Mangadle).
 - **Clips** play from NicoNico first, with YouTube as the backup. If neither loads for anyone, the server swaps in another song.
 - **Hints:** the release date appears partway through, and the hidden video fades in blurred and sharpens. Points drop over time and step down when a hint appears.
 - **Lobby settings:**

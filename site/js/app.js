@@ -141,7 +141,7 @@ function showLanding(message = "") {
   };
   $("#app").replaceChildren(h("section", { class: "panel landing" },
     h("h1", {}, "Name that ", h("span", {}, "Vocaloid"), " song"),
-    h("p", { class: "muted" }, "Everyone hears the same clip. Pick the song from the list before your friends do. Play a points ladder or a battle royale."),
+    h("p", { class: "muted" }, "Everyone hears the same clip. Pick the song from the list before your friends do. Play a points ladder, a battle royale or a speed royale."),
     h("label", { class: "field-label", for: "name-input" }, "Your name"), name,
     h("div", { class: "landing-actions" },
       h("button", { class: "btn primary", onclick: create }, "Create a room"),
@@ -263,7 +263,8 @@ function render() {
 function renderRoombar() {
   const s = state.settings, r = state.round;
   const link = `${location.origin}${location.pathname}?room=${state.code}`;
-  const mode = s.mode === "ladder" ? `Points ladder · ${s.rounds} songs` : `Battle royale · ${s.lives} ${s.lives === 1 ? "life" : "lives"}`;
+  const lives = s.mode === "speed" ? s.speedLives : s.lives;
+  const mode = s.mode === "ladder" ? `Points ladder · ${s.rounds} songs` : `${MODE_NAME[s.mode]} · ${lives} ${lives === 1 ? "life" : "lives"}`;
   const inSong = state.phase === "round" || state.phase === "loading";
   const elimIn = state.roundsUntilElimination - (inSong ? 1 : 0);
   const where = !r || state.phase === "lobby" ? "Lobby"
@@ -298,7 +299,7 @@ function renderPlayers() {
     h("div", { class: "avatar", "aria-hidden": "true" }, (p.name[0] || "?").toUpperCase()),
     h("div", { class: "pname" }, p.name, p.id === state.hostId ? " 👑" : ""),
     lobby ? null : h("div", { class: "pscore" },
-      state.settings.mode === "royale" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
+      state.settings.mode !== "ladder" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
       p.alive ? fmt(p.total) : `#${p.place ?? "?"}`),
     p.skip && state.phase === "round" ? h("div", { class: "muted small" }, "skip") : null)),
   spectators.length ? h("p", { class: "muted small" }, `Watching: ${spectators.map((p) => p.name).join(", ")}`) : "");
@@ -361,11 +362,13 @@ const CLIP_FIELDS = [
   ["startMax", "Clip starts by (% into the song)"],
 ];
 // Shown under the mode tabs: the mode's own settings first, then the scoring and rules both modes use.
-const MODE_TABS = [["ladder", "Points ladder"], ["royale", "Battle royale"]];
+const MODE_TABS = [["ladder", "Points ladder"], ["royale", "Battle royale"], ["speed", "Speed royale"]];
+const MODE_NAME = Object.fromEntries(MODE_TABS);
 const NUM_FIELDS = [
   ["rounds", "Number of songs", "ladder"],
   ["lives", "Lives", "royale"],
-  ["roundsPerElimination", "Songs per elimination", "royale"],
+  ["speedLives", "Lives", "speed"],
+  ["roundsPerElimination", "Songs per elimination", "speed"],
   ["maxPoints", "Points at the start"],
   ["minPoints", "Points at the end"],
   ["hintStep", "Points lost once the release date shows"],
@@ -463,9 +466,11 @@ function renderLobby() {
     tab.setAttribute("aria-selected", on);
     tab.disabled = !host && !on;
   }
-  $("#mode-blurb").textContent = s.mode === "ladder"
-    ? "Everyone plays every song. Highest total after the last song wins."
-    : "Every few songs, the lowest scorer loses a life. Last player standing wins.";
+  $("#mode-blurb").textContent = {
+    ladder: "Everyone plays every song. Highest total after the last song wins.",
+    royale: "Miss a song and you lose a life. If nobody gets it, nobody loses one. Last player standing wins.",
+    speed: "Every few songs, the lowest scorer loses a life, so answering fast matters. Last player standing wins.",
+  }[s.mode];
   const picked = new Set(s.filters.vocalists || []);
   $("#vocalists").replaceChildren(
     h("span", { class: "muted small" }, picked.size ? "Only songs sung by: " : "Singers (none picked = any): "),
@@ -482,7 +487,7 @@ function renderLobby() {
   $("#singer-add").hidden = !host || all.length <= 24;
   $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run scripts/bank.py --upload (see the README).";
   const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
-  const need = s.mode === "royale" ? 2 : 1;
+  const need = s.mode === "ladder" ? 1 : 2;
   $("#lobby-actions").replaceChildren(host
     ? h("button", { class: "btn primary", disabled: seated < need, onclick: () => send({ t: "start" }) },
       seated < need ? `Waiting for at least ${need} players` : `Start (${seated} ${seated === 1 ? "player" : "players"})`)

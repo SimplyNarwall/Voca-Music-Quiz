@@ -14,12 +14,13 @@
 // A round goes: loading (everyone's player buffers the clip, paused) -> round (clip plays,
 // hints appear on a shared timer, points fall) -> break (answer shown) -> next round.
 
-export const MODES = ["royale", "ladder"];
+export const MODES = ["royale", "ladder", "speed"];
 export const POOLS = ["easy", "medium", "hard", "random"];
 export const SOURCES = ["nico", "yt"];
 
 export const DEFAULT_SETTINGS = {
-  mode: "royale",           // royale = lives and eliminations; ladder = highest total after `rounds` rounds
+  mode: "royale",           // royale = miss a song, lose a life (AMQ style); ladder = highest total after `rounds` rounds;
+                            // speed = every few songs the lowest scorer loses a life (Mangadle's royale)
   rounds: 15,               // ladder only
   odds: { easy: 30, medium: 50, hard: 20, random: 0 },
   // Song filters, like AMQ's lobby sliders. Applied on top of the pools. 0 = no limit.
@@ -37,8 +38,9 @@ export const DEFAULT_SETTINGS = {
   orderStep: 50,            // each earlier correct guess this round takes this much off
   guessLimit: 0,            // 0 = unlimited
   lockoutSeconds: 1,
-  roundsPerElimination: 3,  // royale only
-  lives: 1,                 // royale only
+  roundsPerElimination: 3,  // speed only
+  lives: 3,                 // royale only
+  speedLives: 1,            // speed only
   breakSeconds: 12,
   maxPlayers: 12,
 };
@@ -46,7 +48,7 @@ export const DEFAULT_SETTINGS = {
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
   hintStep: [0, 1000], orderStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
-  roundsPerElimination: [1, 10], lives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
+  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
 };
 
 // Hints that appear at these fractions of the round, each taking hintStep off a correct answer.
@@ -159,7 +161,7 @@ export class RoomGame {
       p = {
         id: pid, name, order: this.joinOrder++, connected: true, leftAt: null,
         role: midGame ? "spectator" : "player",
-        alive: !midGame, lives: this.settings.lives, stage: 0, total: 0, place: null, r: null,
+        alive: !midGame, lives: this.startLives(), stage: 0, total: 0, place: null, r: null,
         correctCount: 0, outRound: null, ready: false,
       };
       this.players.set(pid, p);
@@ -230,12 +232,13 @@ export class RoomGame {
       if (POOLS.some((k) => o[k] > 0)) next.odds = o;
     }
     this.settings = next;
-    for (const q of this.players.values()) q.lives = next.lives;
+    for (const q of this.players.values()) q.lives = this.startLives();
     this.broadcast();
   }
 
-  // One player is enough for the ladder (practice); royale needs two.
-  minPlayers() { return this.settings.mode === "royale" ? 2 : 1; }
+  // One player is enough for the ladder (practice); the royales need two.
+  minPlayers() { return this.settings.mode === "ladder" ? 1 : 2; }
+  startLives() { return this.settings.mode === "speed" ? this.settings.speedLives : this.settings.lives; }
 
   onStart(p) {
     if (p.id !== this.hostId || this.phase !== "lobby") return;
@@ -254,7 +257,7 @@ export class RoomGame {
   resetPlayers() {
     for (const [id, q] of this.players) {
       if (!q.connected) { this.players.delete(id); continue; }
-      Object.assign(q, { role: "player", alive: true, lives: this.settings.lives, stage: 0, total: 0, place: null, r: null, correctCount: 0, outRound: null, ready: false });
+      Object.assign(q, { role: "player", alive: true, lives: this.startLives(), stage: 0, total: 0, place: null, r: null, correctCount: 0, outRound: null, ready: false });
     }
   }
 
@@ -501,11 +504,14 @@ export class RoomGame {
     for (const q of this.players.values()) q.ready = false;
     this.lastEliminated = [];
     let over = false;
-    if (this.settings.mode === "royale") {
-      this.roundsSinceElimination += 1;
-      if (this.roundsSinceElimination >= this.settings.roundsPerElimination) {
-        this.roundsSinceElimination = 0;
-        this.eliminate();
+    if (this.settings.mode === "royale" || this.settings.mode === "speed") {
+      if (this.settings.mode === "royale") this.missLosesLife();
+      else {
+        this.roundsSinceElimination += 1;
+        if (this.roundsSinceElimination >= this.settings.roundsPerElimination) {
+          this.roundsSinceElimination = 0;
+          this.eliminate();
+        }
       }
       const alive = this.living();
       if (alive.length <= 1) {
@@ -538,6 +544,28 @@ export class RoomGame {
 
   // Royale: the lowest stage score loses a life (bottom 2 while 6+ are alive). Ties at the cutoff
   // all lose one, unless that's everyone, in which case nobody does.
+  // Battle royale (AMQ style): everyone still in who didn't get this song loses a life.
+  // If nobody got it, nobody loses one.
+  missLosesLife() {
+    const alive = this.living();
+    const missed = alive.filter((p) => !p.r?.correct);
+    if (!missed.length) return;
+    if (missed.length === alive.length) { this.system("Nobody got that one, so nobody loses a life"); return; }
+    this.takeLives(alive, missed);
+  }
+
+  takeLives(alive, hit) {
+    const out = [];
+    for (const p of hit) {
+      p.lives -= 1;
+      if (p.lives <= 0) { p.alive = false; out.push(p); }
+      else this.system(`${p.name} loses a life (${p.lives} left)`, "elim");
+    }
+    const place = alive.length - out.length + 1;
+    for (const p of out) { p.place = place; p.outRound = this.roundNumber; this.system(`${p.name} is eliminated (#${place})`, "elim"); }
+    this.lastEliminated = out.map((p) => p.id);
+  }
+
   eliminate() {
     const alive = this.living();
     const n = alive.length >= DOUBLE_ELIMINATION_AT ? 2 : 1;
@@ -546,17 +574,7 @@ export class RoomGame {
     const hit = alive.filter((p) => p.stage <= cutoff);
     if (hit.length === alive.length) {
       this.system("Everyone tied at the bottom, so nobody loses a life");
-    } else {
-      const out = [];
-      for (const p of hit) {
-        p.lives -= 1;
-        if (p.lives <= 0) { p.alive = false; out.push(p); }
-        else this.system(`${p.name} loses a life (${p.lives} left)`, "elim");
-      }
-      const place = alive.length - out.length + 1;
-      for (const p of out) { p.place = place; p.outRound = this.roundNumber; this.system(`${p.name} is eliminated (#${place})`, "elim"); }
-      this.lastEliminated = out.map((p) => p.id);
-    }
+    } else this.takeLives(alive, hit);
     for (const p of alive) p.stage = 0;
   }
 

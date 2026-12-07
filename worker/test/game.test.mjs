@@ -106,8 +106,8 @@ test("ladder mode ends after the set number of rounds with places by total", asy
   assert.equal(f.game.players.get("b").place, 2);
 });
 
-test("royale eliminates the lowest scorer after roundsPerElimination rounds", async () => {
-  const f = await twoPlayers({ mode: "royale", roundsPerElimination: 1 });
+test("speed royale eliminates the lowest scorer after roundsPerElimination rounds", async () => {
+  const f = await twoPlayers({ mode: "speed", roundsPerElimination: 1 });
   f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
   await f.advance(1200);
   f.game.message(2, { t: "guess", id: f.game.round.song.id, name: "x" });
@@ -175,4 +175,28 @@ test("if the buffered next song won't play for anyone, another one is picked dur
   const second = f.last(1).round.next;
   assert.notEqual(second.key, first.key);
   assert.notDeepEqual(second.media, first.media);
+});
+
+test("battle royale: a missed song costs a life, and nobody loses one if everyone missed", async () => {
+  const f = await twoPlayers({ mode: "royale", lives: 2 });
+  const round = async (guessers) => {
+    f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+    await f.advance(1200);
+    for (const c of guessers) f.game.message(c, { t: "guess", id: f.game.round.song.id, name: "x" });
+    await f.advance(31_000);
+    await f.flush();
+  };
+  assert.equal(f.game.players.get("a").lives, 2);
+  await round([]);                       // both miss: no change
+  assert.equal(f.game.players.get("a").lives, 2);
+  assert.equal(f.game.players.get("b").lives, 2);
+  await f.advance(12_000); await f.flush();
+  await round([2]);                      // Ann misses
+  assert.equal(f.game.players.get("a").lives, 1);
+  assert.equal(f.game.players.get("b").lives, 2);
+  await f.advance(12_000); await f.flush();
+  await round([2]);                      // Ann misses again: out
+  assert.equal(f.game.phase, "over");
+  assert.equal(f.game.players.get("a").alive, false);
+  assert.equal(f.game.players.get("b").place, 1);
 });
