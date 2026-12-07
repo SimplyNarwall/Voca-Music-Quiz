@@ -817,7 +817,8 @@ function commonest(list) {
 const mediaIndex = (i) => (Number.isInteger(i) && i >= 0 && i < 10 ? i : 0);
 
 // The title people know the song by: English or original, whichever its uploads use (scripts/bank.mjs).
-const mainTitle = (s) => (s.mainTitle === "orig" && s.original ? s.original : s.title);
+// The original title is shown in romaji when there is one (Ethan reads romaji, not Japanese script).
+const mainTitle = (s) => (s.mainTitle === "orig" && s.original ? s.romaji || s.original : s.title);
 
 export function answerOf(s) {
   return {

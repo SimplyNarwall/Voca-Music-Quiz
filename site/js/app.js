@@ -723,8 +723,10 @@ function renderAnswer() {
   if (!r || !r.answer) { box.replaceChildren(); return; }
   const a = r.answer, mine = me();
   // The more commonly used title first (English or original), then the other one and the romaji.
-  const first = a.mainTitle === "orig" && a.original ? a.original : a.title;
-  const other = [...new Set([a.title, a.original, a.romaji].filter((x) => x && x !== first))].join(" · ");
+  // The original title is shown in romaji when there is one; Japanese script comes last.
+  const orig = a.romaji || a.original;
+  const first = a.mainTitle === "orig" && orig ? orig : a.title;
+  const other = [...new Set([a.title, orig, a.original].filter((x) => x && x !== first))].join(" · ");
   const actions = state.phase === "over"
     ? [h("span", { class: "muted small", id: "lobby-in" }), isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "Back to the lobby") : null]
     : [h("span", { class: "muted small", id: "next-in" }),

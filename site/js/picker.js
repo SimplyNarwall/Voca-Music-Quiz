@@ -8,11 +8,12 @@ import { normalize } from "./match.js";
 export const MAX_RESULTS = 40;
 
 const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
-// The two titles a dropdown row shows, the more commonly used one first: English and Japanese (or the original).
+// The two titles a dropdown row shows, the more commonly used one first: English and the original title in
+// romaji (the original as written when there's no romaji). Japanese script is searchable but not shown.
 export function shownTitles(e) {
-  const ja = [e.o, ...(e.a || []), e.r].find((x) => x && x !== e.n && JAPANESE.test(x)) || null;
-  if (e.m && e.o) return { first: e.o, second: e.o === ja ? e.n : ja || e.n };
-  return { first: e.n, second: ja };
+  const orig = e.r || e.o || null;
+  const second = orig && orig !== e.n ? orig : null;
+  return e.m && second ? { first: second, second: e.n } : { first: e.n, second };
 }
 
 // Splits text into plain and highlighted parts: [{text, hit}], marking where each word of the query appears.

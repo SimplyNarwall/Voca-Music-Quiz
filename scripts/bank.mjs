@@ -160,11 +160,11 @@ async function nicoViews(ids) {
 const squash = (t) => String(t || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 export function pickMainTitle(s, viewsOf = () => 0) {
   if (!s.original || !s.title || s.original === s.title) return "en";
-  const en = squash(s.title), orig = squash(s.original);
+  const en = squash(s.title), orig = squash(s.original), romaji = squash(s.romaji);
   const uploads = Object.keys(s.pvNames || {}).sort((a, b) => viewsOf(b) - viewsOf(a));
   for (const id of uploads) {
     const name = squash(s.pvNames[id]);
-    const hasEn = en && name.includes(en), hasOrig = orig && name.includes(orig);
+    const hasEn = en && name.includes(en), hasOrig = (orig && name.includes(orig)) || (romaji && name.includes(romaji));
     if (hasEn !== hasOrig) return hasEn ? "en" : "orig";
   }
   return "orig";
