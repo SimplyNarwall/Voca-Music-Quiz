@@ -122,21 +122,42 @@ const fromVocaDB = async (what, fn) => {
   try { return await fn(); } catch (err) { fail(`Couldn't get ${what} from VocaDB: ${err.message}\nRun this again later to retry.`); }
 };
 // YouTube views need a free API key (README: "YouTube views"). Asked once, kept in worker/.deploy.json.
+// Google API keys look like "AIza" + 35 letters/digits/-/_. Pulling the key out of whatever was pasted drops
+// spaces, quotes, and the invisible characters some terminals add around a paste.
+const cleanKey = (text) => String(text || "").match(/AIza[0-9A-Za-z_-]{35}/)?.[0] || null;
+const KEY_LOOKS_WRONG = `That doesn't look like a YouTube API key. A key starts with "AIza" and is 39 characters long.\n` +
+  `Copy it from console.cloud.google.com > APIs & Services > Credentials (click "Show key"), not the key's name or a client ID.`;
 const keyArg = opt("--youtube-key");
-if (keyArg != null) { state.youtubeKey = keyArg === "none" ? "" : keyArg; save(); }
+if (keyArg != null) {
+  if (keyArg === "none") state.youtubeKey = "";
+  else if (cleanKey(keyArg)) state.youtubeKey = cleanKey(keyArg);
+  else fail(KEY_LOOKS_WRONG);
+  save();
+}
+if (state.youtubeKey && cleanKey(state.youtubeKey) !== state.youtubeKey) { state.youtubeKey = cleanKey(state.youtubeKey) ?? undefined; save(); }
+const askKey = async (question) => {
+  for (;;) {
+    const text = await ask(question);
+    if (!text || text.toLowerCase() === "r") return text;
+    if (cleanKey(text)) return cleanKey(text);
+    console.log(KEY_LOOKS_WRONG);
+  }
+};
+const shown = (key) => `${key.slice(0, 6)}…${key.slice(-3)}`;
 let keyChecked = false;
 const youtubeKey = async () => {
   if (state.youtubeKey == null) {
     console.log("\nSongs are ranked by views. To count YouTube views, paste a YouTube API key (see the README, \"YouTube views\").");
-    state.youtubeKey = await ask("YouTube API key (or just press Enter to count NicoNico views only): ");
+    const typed = await askKey("YouTube API key (or just press Enter to count NicoNico views only): ");
+    state.youtubeKey = typed.toLowerCase() === "r" ? "" : typed;
     save();
   }
   // Test the key before the long download, and let it be fixed or replaced right here.
   while (state.youtubeKey && !keyChecked) {
     const problem = await checkYoutubeKey(state.youtubeKey);
-    if (!problem) { console.log("YouTube key works."); break; }
-    console.log(`\n\x1b[33mThe YouTube key didn't work.\x1b[0m ${problem}\n`);
-    const answer = await ask("Paste a new key, or type r to try this key again after fixing it, or press Enter to skip YouTube views this time: ");
+    if (!problem) { console.log(`YouTube key ${shown(state.youtubeKey)} works.`); break; }
+    console.log(`\n\x1b[33mThe YouTube key ${shown(state.youtubeKey)} didn't work.\x1b[0m ${problem}\n`);
+    const answer = await askKey("Paste a new key, or type r to try this key again after fixing it, or press Enter to skip YouTube views this time: ");
     if (!answer) return undefined;
     if (answer.toLowerCase() !== "r") { state.youtubeKey = answer; save(); }
   }

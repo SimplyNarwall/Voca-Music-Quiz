@@ -103,6 +103,8 @@ export function explainYoutubeError(status, body = "") {
   try { const e = JSON.parse(body).error; message = e?.message || ""; reason = e?.errors?.[0]?.reason || e?.details?.[0]?.reason || ""; } catch { /* not JSON */ }
   const text = `${reason} ${message}`;
   if (/API_KEY_INVALID|keyInvalid|API key not valid/i.test(text)) return "Google says the key isn't valid. Copy it again from APIs & Services > Credentials (the whole thing, no spaces).";
+  if (/Permission denied on the service/i.test(text) && !/SERVICE_DISABLED|accessNotConfigured/i.test(text))
+    return "Google didn't get a usable key (it answers this way when the key is missing or garbled). Paste the key again: it starts with \"AIza\" and is 39 characters long.";
   if (/quota/i.test(text)) return "Today's free YouTube allowance is used up. It resets at midnight Pacific time; try again tomorrow.";
   if (/SERVICE_DISABLED|accessNotConfigured|has not been used|is disabled|Permission denied on the service|API_KEY_SERVICE_BLOCKED|blocked/i.test(text) || status === 403)
     return "Google refused the key for YouTube. Check two things in console.cloud.google.com:\n" +
@@ -115,6 +117,7 @@ export function explainYoutubeError(status, body = "") {
 
 // Checks a key with one tiny request. Returns null if it works, otherwise a plain-words reason.
 export async function checkYoutubeKey(key) {
+  if (!key) return "No key was given.";
   try {
     const res = await fetch(`${YT_API}?${new URLSearchParams({ part: "statistics", id: "jhl5afLEKdo", key })}`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30_000) });
     return res.ok ? null : explainYoutubeError(res.status, await res.text());
