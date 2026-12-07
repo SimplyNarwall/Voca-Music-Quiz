@@ -379,15 +379,21 @@ const FILTER_FIELDS = [
 ];
 
 // The most common singers in the bank, by voicebank family ("Hatsune Miku V4X" counts as Hatsune Miku).
-function topVocalists() {
+// Every singer in the bank, most songs first, with voicebank variants merged into one name.
+let singerCache = null;
+function allVocalists() {
+  if (singerCache?.list === songList) return singerCache.names;
   const count = new Map();
   for (const e of songList) {
     for (const v of new Set((e.v || []).map((x) => x.replace(/\s+(V\d.*|NT|AI|SV|English|Append.*|\(.*\))$/i, "").trim()))) {
       count.set(v, (count.get(v) || 0) + 1);
     }
   }
-  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([name]) => name);
+  const names = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  singerCache = { list: songList, names };
+  return names;
 }
+const topVocalists = () => allVocalists().slice(0, 24);
 
 function renderLobby() {
   const s = state.settings;
@@ -412,6 +418,18 @@ function renderLobby() {
       h("h3", { class: "section-label" }, "Song filters"),
       h("div", { class: "settings-grid" }, FILTER_FIELDS.map(([k, label]) => num(`filters.${k}`, label, { min: 0 }))),
       h("div", { class: "vocalists", id: "vocalists" }),
+      h("label", { class: "setting singer-add", id: "singer-add" }, h("span", {}, "Add any singer from the bank (type to search)"),
+        h("input", { type: "text", list: "singer-list", id: "singer-input", placeholder: "e.g. GUMI, flower, Kafu…", autocomplete: "off",
+          onchange: (e) => {
+            const want = e.target.value.trim().toLowerCase();
+            const name = allVocalists().find((v) => v.toLowerCase() === want);
+            if (!name || !isHost()) return;
+            const next = new Set(state.settings.filters.vocalists || []);
+            next.add(name);
+            e.target.value = "";
+            send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
+          } }),
+        h("datalist", { id: "singer-list" })),
       h("h3", { class: "section-label" }, "Clip and scoring"),
       h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
         const el = num(k, label);
@@ -441,6 +459,10 @@ function renderLobby() {
         if (next.has(v)) next.delete(v); else next.add(v);
         send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
       } }, v)));
+  const all = allVocalists();
+  const dl = $("#singer-list");
+  if (dl.dataset.n !== String(all.length)) { dl.dataset.n = all.length; dl.replaceChildren(...all.map((v) => h("option", { value: v }))); }
+  $("#singer-add").hidden = !host || all.length <= 24;
   $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run scripts/bank.py --upload (see the README).";
   const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
   const need = s.mode === "royale" ? 2 : 1;

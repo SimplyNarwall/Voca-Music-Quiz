@@ -141,6 +141,7 @@ dialog::backdrop { background: #0005; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .vocalists { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; }
 .chip { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; }
+.singer-add { max-width: 380px; }
 .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { .media, .timebar i { transition: none; } }
