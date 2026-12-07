@@ -79,7 +79,6 @@ dialog::backdrop { background: #0005; }
 .media .slot.off { visibility: hidden; }
 .media { transition: filter .25s linear; }
 .veil { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; background: #20262f; color: #c3cad4; font-size: 18px; }
-.sound-btn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; font-size: 18px; padding: 10px 20px; }
 .stage-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c3cad4; font-size: 18px; text-align: center; pointer-events: none; max-width: 90%; }
 .countdown { position: absolute; top: 8px; right: 12px; font: 700 34px ui-monospace, monospace; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000; }
 .timebar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #0008; }
@@ -139,6 +138,7 @@ dialog::backdrop { background: #0005; }
 .chat-log .away { color: var(--warn); }
 .chat-log .back { color: var(--ok); }
 .chat-log .elim { color: var(--warn); }
+.chat-log .reveal { color: inherit; font-weight: 600; border-top: 1px solid var(--line, #ccc); padding-top: 2px; }
 .chat form input { flex: 1; }
 
 /* lobby */

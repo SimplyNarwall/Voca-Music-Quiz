@@ -561,6 +561,9 @@ export class RoomGame {
     this.clearRoundTimers();
     const r = this.round;
     if (why === "skip") this.system("Round skipped");
+    // A line per reveal, so players can scroll back through the answers.
+    const s = r.song || {};
+    this.system(`Song ${r.number}: ${s.title || "?"}${s.artist ? ` by ${s.artist}` : ""}`, "reveal");
     r.revealed = [...r.hints];
     r.endedBy = why;
     for (const q of this.players.values()) q.ready = false;

@@ -89,6 +89,13 @@ export class ClipPlayer {
     try { return this.yt.getPlayerState() === 1 && !this.yt.isMuted(); } catch { return false; }
   }
 
+  // Pause without unloading. Used when the browser blocked the sound: a paused player starts with sound when the
+  // player itself is clicked, while a muted one that's still running would just pause on that click.
+  pause() {
+    if (this.current?.svc === "nico") this.nicoSend("pause");
+    else if (this.current?.svc === "yt" && this.yt) { try { this.yt.pauseVideo(); } catch { /* not ready */ } }
+  }
+
   stop() {
     this.current = null;
     if (this.nico) { this.nico.frame.remove(); this.nico = null; }

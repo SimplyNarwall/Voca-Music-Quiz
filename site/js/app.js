@@ -56,7 +56,8 @@ let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
 let soundCheckAt = 0;         // when to check that the clip is really playing
-let soundRetried = false;     // one quiet retry per song before showing the sound button
+let soundRetried = false;     // one quiet retry per song before asking for a click on the video
+let clickWait = false;        // the sound was blocked: waiting for the player to click the video itself
 
 // Play from where the room is now (for a late start, a blocked tab, or coming back to this tab).
 function catchUp() {
@@ -244,9 +245,6 @@ function buildRoomShell() {
           h("div", { class: "stage" },
             h("div", { class: "media", id: "media" }),
             h("div", { class: "veil", id: "veil" }),
-            h("button", { class: "btn primary sound-btn", id: "sound-btn", hidden: true,
-              onclick: (e) => { e.currentTarget.hidden = true; soundRetried = true; catchUp(); } },
-              "🔇 No sound? Click to play"),
             h("div", { class: "countdown", id: "countdown" }),
             h("div", { class: "stage-note", id: "stage-note" }),
             h("div", { class: "timebar" }, h("i", { id: "timebar" }))),
@@ -390,7 +388,7 @@ function syncMedia() {
     mediaKey = key;
     playing = false;
     soundRetried = false;
-    $("#sound-btn").hidden = true;
+    clickWait = false;
     // Try the agreed upload first; if it won't play here, fall back to the others rather than stay silent.
     const list = forced ? [forced, ...r.media.filter((m) => m !== forced)] : r.media;
     let ready;
@@ -756,13 +754,13 @@ function tick() {
       if (now - r.startedAt > 1500) catchUp();   // loaded late: jump to where everyone else is
       else { playing = true; soundCheckAt = now + 2500; player.play(volume()); }
     }
-    // If the browser blocked the sound (common in a tab you haven't clicked in), retry once quietly, then offer a
-    // button. The button stays until it's clicked, so it doesn't flicker while the player reports in.
-    const soundBtn = $("#sound-btn");
+    // If the browser blocked the sound, retry once quietly. If it's still blocked, only a click inside the video
+    // player itself can start it (a button on our page can't reach into NicoNico's or YouTube's player), so pause
+    // the clip and ask for a click on the video area. Once it's playing, jump to where everyone else is.
     const blocked = playing && mediaOk && now >= soundCheckAt && now < r.endsAt && !player.isPlaying();
-    if (blocked && !soundRetried) { soundRetried = true; catchUp(); }
-    else if (blocked) soundBtn.hidden = false;
-    if (now >= r.endsAt) soundBtn.hidden = true;
+    if (clickWait && player.isPlaying()) { clickWait = false; catchUp(); }
+    else if (blocked && !soundRetried) { soundRetried = true; catchUp(); }
+    else if (blocked && !clickWait) { clickWait = true; player.pause(); }
     // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.
     const blurAt = 1 - (s.blurFrom ?? 50) / 100;          // as a share of time left
     const videoShown = s.blur && frac <= blurAt;
@@ -771,7 +769,8 @@ function tick() {
     const note = $("#stage-note");
     if (!mediaOk) showVeil("This clip won't play here. Use the hints!");
     else veil.hidden = true;
-    note.textContent = !mediaOk || videoShown ? "" : now < r.startedAt ? "Get ready…" : "🎵 Listen…";
+    note.textContent = clickWait && now < r.endsAt ? "🔇 Your browser blocked the sound. Click here (the video area) to start it."
+      : !mediaOk || videoShown ? "" : now < r.startedAt ? "Get ready…" : "🎵 Listen…";
     media.style.filter = videoShown ? `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)`
       : HIDDEN_FILTER;
     cd.textContent = now < r.startedAt ? "" : Math.ceil(left / 1000);
