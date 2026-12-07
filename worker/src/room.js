@@ -70,7 +70,7 @@ export class Room {
 }
 
 // Pools: easy / medium / hard = the top 100 / 500 / 1500 originals by VocaDB rating;
-// random = the random sample that scripts/bank.py --random adds to.
+// random = the random sample that scripts/bank.mjs --random adds to.
 export const POOL_RANK = { easy: 100, medium: 500, hard: 1500 };
 
 // The WHERE clause for a pool plus the lobby filters, shared with the bank status count.

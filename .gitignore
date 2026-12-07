@@ -3,4 +3,6 @@ node_modules/
 .dev.vars
 bank*.json
 !scripts/sample-bank.json
+worker/.deploy.json
+worker/wrangler.deploy.toml
 __pycache__/

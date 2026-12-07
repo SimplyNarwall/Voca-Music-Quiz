@@ -485,7 +485,7 @@ function renderLobby() {
   const dl = $("#singer-list");
   if (dl.dataset.n !== String(all.length)) { dl.dataset.n = all.length; dl.replaceChildren(...all.map((v) => h("option", { value: v }))); }
   $("#singer-add").hidden = !host || all.length <= 24;
-  $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run scripts/bank.py --upload (see the README).";
+  $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run node scripts/setup.mjs (see the README).";
   const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
   const need = s.mode === "ladder" ? 1 : 2;
   $("#lobby-actions").replaceChildren(host

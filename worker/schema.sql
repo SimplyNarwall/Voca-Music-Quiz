@@ -1,5 +1,5 @@
 -- Run once: npx wrangler d1 execute voca-quiz --remote --file=schema.sql
--- The song bank, filled by: python3 scripts/bank.py --upload (see the README)
+-- The song bank, filled by: node scripts/setup.mjs (see the README)
 CREATE TABLE IF NOT EXISTS bank (
   song_id INTEGER PRIMARY KEY,   -- VocaDB song id
   rank INTEGER,                  -- rank by VocaDB rating among originals (easy <= 100, medium <= 500, hard <= 1500)

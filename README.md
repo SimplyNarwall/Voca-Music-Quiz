@@ -24,11 +24,40 @@ Song data comes from [VocaDB](https://vocadb.net) (CC BY 4.0). Keep the attribut
 | `site/` | Static front end (plain ES modules, no build step) |
 | `worker/` | Cloudflare Worker: API, song bank in D1, one Durable Object per room |
 | `worker/src/game.js` | Platform-free game rules (tested in `worker/test/`) |
-| `scripts/bank.py` | Builds the song bank from VocaDB and uploads it |
+| `scripts/setup.mjs` | Puts the game online (or updates it) in one command |
+| `scripts/bank.mjs` | Builds the song bank from VocaDB and uploads it |
 
-## Run it locally
+## Put it online (free Cloudflare account)
 
-You need Node 20 or newer and Python 3.
+You need a free Cloudflare account and Node.js. This works on a Mac; the steps are the same elsewhere.
+
+1. **Install Node.js:** download the "LTS" installer from https://nodejs.org, open it and click through.
+2. **Get the code:** in GitHub Desktop, choose File → Clone repository → `SimplyNarwall/Voca-Music-Quiz`. If you already have it, click **Fetch origin**, then **Pull origin**.
+3. **Open Terminal** (press Cmd + Space, type `Terminal`, press Enter).
+4. **Go to the code folder:** type `cd `, with a space after it. Drag the `Voca-Music-Quiz` folder from Finder into the Terminal window, then press Enter.
+5. **Run the setup:**
+   ```sh
+   node scripts/setup.mjs
+   ```
+   - The first time, a browser window opens: log in to Cloudflare and click **Allow**.
+   - If Terminal asks "Ok to proceed?", type `y` and press Enter.
+   - If Cloudflare asks you to choose a `workers.dev` name, pick anything. It becomes part of your site's address, so you can avoid your real name.
+   - Building the song bank takes about 5 minutes, because it waits between VocaDB requests to be polite.
+6. When it prints **Done!** and an address like `https://voca-quiz.yourname.workers.dev`, send that link to your friends.
+
+**To update the site after new code lands:** pull in GitHub Desktop, then run `node scripts/setup.mjs` again. It only uploads the new code and keeps your songs.
+
+**To add more random songs:** run `node scripts/setup.mjs --more-random 500`.
+
+**To refresh the ranked pools with new VocaDB ratings:** run `node scripts/setup.mjs --rebuild-bank`.
+
+The setup remembers your database, site address and admin password in `worker/.deploy.json`. That file stays on your computer and is not part of git. If you lose it, run the setup again; it creates a new admin password.
+
+### What the free plan covers
+
+Cloudflare's free Workers plan allows 100,000 requests a day, which is plenty for games with friends. Game messages are counted at 20 to 1, so a long game uses a few hundred requests.
+
+## Run it locally (for development)
 
 ```sh
 cd worker
@@ -41,48 +70,12 @@ npx wrangler dev --port 8787
 In a second terminal, load the four-song sample bank:
 
 ```sh
-VOCA_WORKER=http://localhost:8787 VOCA_ADMIN_TOKEN=localdev \
-  python3 scripts/bank.py --in scripts/sample-bank.json --upload
+VOCA_WORKER=http://localhost:8787 VOCA_ADMIN_TOKEN=localdev node scripts/bank.mjs --in scripts/sample-bank.json --upload
 ```
 
-Open http://localhost:8787 in two browser windows, for example one normal and one private. Create a room in one and join it from the other.
+Open http://localhost:8787 in two browser windows, for example one normal and one private, and join the same room. Add `?debug` to the address to log the NicoNico and YouTube player events in the browser console. Run the tests with `cd worker && npm test`.
 
-Add `?debug` to the URL to log the NicoNico and YouTube player events in the browser console.
-
-Run the tests with `cd worker && npm test`.
-
-## Build the real song bank
-
-This calls the VocaDB API about once a second, so the full run takes a few minutes.
-
-```sh
-python3 scripts/bank.py --ranked 1500 --random 500 --out bank.json
-```
-
-- `--ranked N` takes the top N original songs by rating that have a NicoNico or YouTube upload. Their rank decides the easy, medium and hard pools.
-- `--random N` adds N songs picked at random from all of VocaDB to the random pool.
-
-Run it again with a bigger `--random` whenever you want more random songs. Uploads add to the bank and never remove songs.
-
-## Deploy to Cloudflare (free plan)
-
-```sh
-cd worker
-npx wrangler login
-npx wrangler d1 create voca-quiz          # copy the database_id into wrangler.toml
-npx wrangler d1 execute voca-quiz --remote --file=schema.sql
-npx wrangler secret put ADMIN_TOKEN       # choose a long random string
-npx wrangler deploy
-```
-
-The site is served by the same Worker at `https://voca-quiz.<your-subdomain>.workers.dev`. You can rename the worker in `wrangler.toml` so the URL doesn't include your name. Set `ALLOWED_ORIGIN` in `wrangler.toml` to that URL, or to a custom domain if you add one.
-
-Then upload the bank:
-
-```sh
-VOCA_WORKER=https://voca-quiz.<your-subdomain>.workers.dev VOCA_ADMIN_TOKEN=<token> \
-  python3 scripts/bank.py --in bank.json --upload
-```
+`scripts/bank.mjs` can also build a bank by hand. Run `node scripts/bank.mjs --ranked 1500 --random 500 --out bank.json`, then upload the file with `--in bank.json --upload`.
 
 ## Known limits
 

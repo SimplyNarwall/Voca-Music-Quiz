@@ -81,7 +81,7 @@ async function readJson(request) {
   try { return await request.json(); } catch { throw fail("invalid JSON"); }
 }
 
-// Songs come from scripts/bank.py. Each: { id, rank|null, sample: bool, year, score, vocalists, entry, ...data }.
+// Songs come from scripts/bank.mjs. Each: { id, rank|null, sample: bool, year, score, vocalists, entry, ...data }.
 async function uploadBank(request, env) {
   requireAdmin(request, env);
   const body = await readJson(request);
