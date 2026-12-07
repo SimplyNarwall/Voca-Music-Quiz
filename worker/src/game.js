@@ -563,7 +563,8 @@ export class RoomGame {
     if (why === "skip") this.system("Round skipped");
     // A line per reveal, so players can scroll back through the answers.
     const s = r.song || {};
-    this.system(`Song ${r.number}: ${mainTitle(s) || "?"}${s.artist ? ` by ${s.artist}` : ""}`, "reveal");
+    const by = s.producers?.length ? s.producers.join(", ") : s.artist;
+    this.system(`Song ${r.number}: ${mainTitle(s) || "?"}${by ? ` by ${by}` : ""}`, "reveal");
     r.revealed = [...r.hints];
     r.endedBy = why;
     for (const q of this.players.values()) q.ready = false;

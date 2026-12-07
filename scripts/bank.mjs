@@ -47,6 +47,15 @@ function ids(item, service) {
   return [...new Set(pvs.map((p) => p.pvId))].slice(0, 8);
 }
 
+// An artist's name as shown: their English/romaji name. VocaDB's name can be in Japanese script when that's the
+// artist's main name (電ǂ鯨), so then the first of their other names written in Latin letters is used.
+const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/;
+function latinName(a) {
+  const name = a.artist?.name || a.name;
+  if (!name || !JAPANESE.test(name)) return name;
+  return String(a.artist?.additionalNames || "").split(/,\s*/).find((x) => x && !JAPANESE.test(x)) || name;
+}
+
 export function song(item, rank = null, sample = false) {
   const names = item.names || [];
   const media = { nico: ids(item, "NicoNicoDouga"), yt: ids(item, "Youtube") };
@@ -58,7 +67,7 @@ export function song(item, rank = null, sample = false) {
     const out = [];
     for (const a of item.artists || []) {
       if (!(a.categories || "").includes(category) || a.isSupport) continue;
-      const name = a.artist?.name || a.name;
+      const name = latinName(a);
       if (name && !out.includes(name)) out.push(name);
     }
     return out;
@@ -68,8 +77,8 @@ export function song(item, rank = null, sample = false) {
     const out = new Set();
     for (const a of item.artists || []) {
       if (!(a.categories || "").includes(category) || a.isSupport) continue;
-      const main = a.artist?.name || a.name;
-      for (const x of String(a.artist?.additionalNames || "").split(/,\s*/)) if (x && x !== main) out.add(x.trim());
+      const shown = latinName(a);
+      for (const x of [a.artist?.name || a.name, ...String(a.artist?.additionalNames || "").split(/,\s*/)]) if (x && x !== shown) out.add(x.trim());
     }
     return [...out].slice(0, 12);
   };
