@@ -659,7 +659,7 @@ function makePicker() {
   let hits = [], sel = -1;
   const pick = (hit) => {
     if (!hit) return;
-    send({ t: "guess", id: hit.entry.i, name: hit.entry.n });
+    send({ t: "guess", id: hit.entry.i, name: shownTitles(hit.entry).first });
     input.value = "";
     list.hidden = true;
   };
@@ -675,9 +675,9 @@ function makePicker() {
     const marked = (text) => highlightParts(text, q).map((part) => (part.hit ? h("mark", {}, part.text) : part.text));
     list.replaceChildren(...(hits.length ? hits.map((hit, k) => {
       const e = hit.entry, t = shownTitles(e);
-      const other = hit.matched && ![t.en, t.ja, ...String(e.ar || "").split(/,\s*/), ...(e.v || [])].includes(hit.matched) ? hit.matched : null;
+      const other = hit.matched && ![t.first, t.second, ...String(e.ar || "").split(/,\s*/), ...(e.v || [])].includes(hit.matched) ? hit.matched : null;
       return h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (ev) => { ev.preventDefault(); pick(hit); } },
-        h("span", { class: "s-title" }, ...marked(t.en), t.ja ? h("span", { class: "s-ja" }, " ", ...marked(t.ja)) : null),
+        h("span", { class: "s-title" }, ...marked(t.first), t.second ? h("span", { class: "s-ja" }, " ", ...marked(t.second)) : null),
         other ? h("span", { class: "s-meta" }, "also called ", ...marked(other)) : null,
         h("span", { class: "s-meta" }, ...marked(e.ar || ""), e.v?.length ? " · feat. " : "", ...marked(singersText(e.v))));
     }) : [h("li", { class: "empty" }, empty)]));
@@ -722,8 +722,9 @@ function renderAnswer() {
   const r = state.round;
   if (!r || !r.answer) { box.replaceChildren(); return; }
   const a = r.answer, mine = me();
-  const other = [a.original !== a.title ? a.original : null, a.romaji && a.romaji !== a.title && a.romaji !== a.original ? a.romaji : null]
-    .filter(Boolean).join(" · ");
+  // The more commonly used title first (English or original), then the other one and the romaji.
+  const first = a.mainTitle === "orig" && a.original ? a.original : a.title;
+  const other = [...new Set([a.title, a.original, a.romaji].filter((x) => x && x !== first))].join(" · ");
   const actions = state.phase === "over"
     ? [h("span", { class: "muted small", id: "lobby-in" }), isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "Back to the lobby") : null]
     : [h("span", { class: "muted small", id: "next-in" }),
@@ -733,7 +734,7 @@ function renderAnswer() {
   box.replaceChildren(h("section", { class: "panel answer" },
     winners.length ? h("p", { class: "winner" }, `🏆 ${winners.join(" and ")} win${winners.length > 1 ? "" : "s"}!`) : null,
     h("div", { class: "muted small" }, r.endedBy === "skip" ? "Skipped. It was…" : "It was…"),
-    h("h2", { class: "answer-title" }, a.title),
+    h("h2", { class: "answer-title" }, first),
     other ? h("div", { class: "muted" }, other) : null,
     h("div", {}, [a.producers.length ? `by ${a.producers.join(", ")}` : a.artist, a.vocalists.length ? `feat. ${a.vocalists.join(", ")}` : null, a.published ? a.published.slice(0, 4) : null].filter(Boolean).join(" · ")),
     songFacts(a),

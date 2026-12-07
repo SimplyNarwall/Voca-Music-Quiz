@@ -51,6 +51,9 @@ export function song(item, rank = null, sample = false) {
   const names = item.names || [];
   const media = { nico: ids(item, "NicoNicoDouga"), yt: ids(item, "Youtube") };
   if (!media.nico.length && !media.yt.length) return null;
+  // Upload titles, to tell which of the song's titles people actually use (see pickMainTitle). Dropped after.
+  const pvNames = {};
+  for (const p of item.pvs || []) if (p.name && (media.nico.includes(p.pvId) || media.yt.includes(p.pvId))) pvNames[p.pvId] = p.name;
   const who = (category) => {
     const out = [];
     for (const a of item.artists || []) {
@@ -71,6 +74,7 @@ export function song(item, rank = null, sample = false) {
     // VocaDB's rating score = 3 per favorite + 2 per like, so likes can be worked out from the two.
     favorites: item.favoritedTimes || 0,
     media,   // trimmed to the 3 most-viewed per site by addViews (or the first 3 without views)
+    pvNames,
   };
 }
 
@@ -150,6 +154,22 @@ async function nicoViews(ids) {
 }
 
 // Adds views = {total, yt, nico} to each song and puts each site's most-viewed upload first for playback.
+// Which title to show first: "en" (title) or "orig" (original, usually Japanese), whichever the most-viewed
+// uploads are named with. Uploads are checked from most to least viewed; the first that names only one of the
+// two decides. If none does, the original title wins (VocaDB's own default).
+const squash = (t) => String(t || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+export function pickMainTitle(s, viewsOf = () => 0) {
+  if (!s.original || !s.title || s.original === s.title) return "en";
+  const en = squash(s.title), orig = squash(s.original);
+  const uploads = Object.keys(s.pvNames || {}).sort((a, b) => viewsOf(b) - viewsOf(a));
+  for (const id of uploads) {
+    const name = squash(s.pvNames[id]);
+    const hasEn = en && name.includes(en), hasOrig = orig && name.includes(orig);
+    if (hasEn !== hasOrig) return hasEn ? "en" : "orig";
+  }
+  return "orig";
+}
+
 export async function addViews(songs, { youtubeKey } = {}) {
   const all = (svc) => [...new Set(songs.flatMap((s) => s.media[svc]))];
   let yt = new Map(), nico = new Map();
@@ -162,6 +182,8 @@ export async function addViews(songs, { youtubeKey } = {}) {
     const byViews = (svc, map) => [...s.media[svc]].sort((a, b) => (map.get(b) || 0) - (map.get(a) || 0)).slice(0, 3);
     s.views = { yt: sum("yt", yt), nico: sum("nico", nico) };
     s.views.total = s.views.yt + s.views.nico;
+    s.mainTitle = pickMainTitle(s, (id) => yt.get(id) || nico.get(id) || 0);
+    delete s.pvNames;
     s.media = { nico: byViews("nico", nico), yt: byViews("yt", yt) };
   }
   return songs;

@@ -563,7 +563,7 @@ export class RoomGame {
     if (why === "skip") this.system("Round skipped");
     // A line per reveal, so players can scroll back through the answers.
     const s = r.song || {};
-    this.system(`Song ${r.number}: ${s.title || "?"}${s.artist ? ` by ${s.artist}` : ""}`, "reveal");
+    this.system(`Song ${r.number}: ${mainTitle(s) || "?"}${s.artist ? ` by ${s.artist}` : ""}`, "reveal");
     r.revealed = [...r.hints];
     r.endedBy = why;
     for (const q of this.players.values()) q.ready = false;
@@ -816,9 +816,12 @@ function commonest(list) {
 
 const mediaIndex = (i) => (Number.isInteger(i) && i >= 0 && i < 10 ? i : 0);
 
+// The title people know the song by: English or original, whichever its uploads use (scripts/bank.mjs).
+const mainTitle = (s) => (s.mainTitle === "orig" && s.original ? s.original : s.title);
+
 export function answerOf(s) {
   return {
-    id: s.id, title: s.title, original: s.original || null, romaji: s.romaji || null,
+    id: s.id, title: s.title, original: s.original || null, romaji: s.romaji || null, mainTitle: s.mainTitle || "en",
     artist: s.artist || null, producers: s.producers || [], vocalists: s.vocalists || [],
     published: s.published || null,
     // Numbers for the reveal. rank = place by total views among the banked top songs (null outside the top 1500).
