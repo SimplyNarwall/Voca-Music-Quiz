@@ -61,6 +61,8 @@ let songList = [];
 let lobbyBuilt = false;
 let leaving = false;
 let retries = 0;
+let wasPlaying = false;       // in a game when the connection dropped (to explain a reset after a server restart)
+let pingTimer = null;
 let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
@@ -213,25 +215,40 @@ function connect() {
     retries = 0;
     setConn("");
     ws.send(JSON.stringify({ t: "join", playerId: myId(), name: savedName() || "Player" }));
+    // Cloudflare closes a connection that's quiet for about 100 s (a lobby nobody touches), so say something.
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => send({ t: "ping" }), 30_000);
   });
   ws.addEventListener("message", (e) => {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
-    if (msg.t === "state") { clockOffset = msg.now - Date.now(); state = msg; render(); }
+    if (msg.t === "state") {
+      clockOffset = msg.now - Date.now();
+      if (wasPlaying && msg.phase === "lobby") toast("The server restarted (new code was uploaded), so the game went back to the lobby.");
+      wasPlaying = false;
+      state = msg;
+      render();
+    }
     else if (msg.t === "chat") addChat(msg.entry);
     else if (msg.t === "welcome") { $("#chat-log").replaceChildren(); msg.chat.forEach(addChat); }
-    else if (msg.t === "error") toast(msg.error === "room is full" ? "That room is full." : msg.error);
+    else if (msg.t === "error") { window.vqDebug?.("server error:", msg.error); toast(msg.error === "room is full" ? "That room is full." : msg.error); }
     else if (msg.t === "closed") showLanding("The room closed because everyone left.");
   });
-  ws.addEventListener("close", () => {
+  ws.addEventListener("close", (e) => {
+    clearInterval(pingTimer);
+    window.vqDebug?.("connection closed", e.code, e.reason || "");
     if (leaving) return;
-    if (retries >= 8) { showLanding("Lost connection to the room."); return; }
-    const wait = Math.min(8000, 500 * 2 ** retries++);
+    if (state && state.phase !== "lobby") wasPlaying = true;
+    // Keep trying (a server restart or a sleeping laptop shouldn't throw you out); faster when you come back.
+    const wait = Math.min(8000, 500 * 2 ** Math.min(retries++, 4));
     setConn("Reconnecting…");
-    setTimeout(() => { if (!leaving) connect(); }, wait);
+    setTimeout(() => { if (!leaving && ws?.readyState === 3) connect(); }, wait);
   });
 }
 
+const reconnectNow = () => { if (code && !leaving && ws?.readyState === 3) connect(); };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconnectNow(); });
+window.addEventListener("online", reconnectNow);
 const send = (msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); };
 function setConn(text) { const el = $("#conn"); if (el) { el.textContent = text; el.hidden = !text; } }
 function toast(text) {
@@ -714,7 +731,8 @@ function makePicker() {
       const other = hit.matched && ![t.first, t.second, ...String(e.ar || "").split(/,\s*/), ...(e.v || [])].includes(hit.matched) ? hit.matched : null;
       const viaArtist = e.pa?.includes(other) || e.va?.includes(other);   // matched an artist's other name: no extra line
       return h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (ev) => { ev.preventDefault(); pick(hit); } },
-        h("span", { class: "s-title" }, ...marked(t.first), t.second ? h("span", { class: "s-ja" }, " ", ...marked(t.second)) : null),
+        h("span", { class: "s-title" }, ...marked(t.first)),
+        t.second ? h("span", { class: "s-alt" }, ...marked(t.second)) : null,
         other && !viaArtist ? h("span", { class: "s-meta" }, "also called ", ...marked(other)) : null,
         h("span", { class: "s-meta" }, ...marked(e.ar || ""), e.v?.length ? " · feat. " : "", ...marked(singersText(e.v))));
     }) : [h("li", { class: "empty" }, empty)]));
