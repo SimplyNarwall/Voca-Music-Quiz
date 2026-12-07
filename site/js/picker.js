@@ -3,7 +3,12 @@
 // A search matches titles, other names, the producer ("wowaka" lists every wowaka song) and the singers
 // ("teto" lists Kasane Teto songs), with singer matches ranked a little below the rest.
 
-import { normalize } from "./match.js";
+import { normalize as baseNormalize } from "./match.js";
+
+// Like match.js normalize, but also treats letter-like symbols as spaces: ǂ in 電ǂ鯨 / ElectricǂWhale counts
+// as a letter in Unicode, yet people type it as nothing.
+const SYMBOL_LETTERS = /[\u01c0-\u01c3\u02b9-\u02ff]/g;
+const normalize = (text) => baseNormalize(String(text || "").replace(SYMBOL_LETTERS, " "));
 
 export const MAX_RESULTS = 40;
 
@@ -22,6 +27,7 @@ export function highlightParts(text, query) {
   text = String(text);
   // Same length as text, one character each: accents dropped (ō -> o) and lowercased, so positions map back.
   const lower = Array.from({ length: text.length }, (_, k) => {
+    if (/[\u01c0-\u01c3\u02b9-\u02ff]/.test(text[k])) return " ";
     const x = text[k].normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     return x.length === 1 ? x : text[k].toLowerCase().slice(0, 1) || text[k];
   }).join("");
