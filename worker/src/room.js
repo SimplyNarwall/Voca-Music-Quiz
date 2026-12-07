@@ -115,11 +115,11 @@ async function loadSong(env, pool, exclude, filters) {
   const ids = exclude.slice(-70);
   if (ids.length) { where.push(`bank.song_id NOT IN (${ids.map(() => "?").join(",")})`); args.push(...ids); }
   where.push(`COALESCE(st.fail_streak, 0) < ${MAX_FAIL_STREAK}`);
-  const row = await env.DB.prepare(`SELECT bank.data, st.plays, st.tries, st.solves FROM bank
+  const row = await env.DB.prepare(`SELECT bank.data, bank.rank, st.plays, st.tries, st.solves FROM bank
       LEFT JOIN song_stats st ON st.song_id = bank.song_id WHERE ${where.join(" AND ")} ORDER BY RANDOM() LIMIT 1`)
     .bind(...args).first();
   if (!row) return null;
-  return { ...JSON.parse(row.data), stats: { plays: row.plays || 0, tries: row.tries || 0, solves: row.solves || 0 } };
+  return { ...JSON.parse(row.data), rank: row.rank ?? null, stats: { plays: row.plays || 0, tries: row.tries || 0, solves: row.solves || 0 } };
 }
 
 // Stats are best-effort: a failed write never stops the game.

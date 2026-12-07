@@ -6,6 +6,7 @@
 //   node scripts/setup.mjs --upkeep            monthly upkeep: new code, fresh VocaDB ratings and top 1500,
 //                                              fixed video links, and 500 more random songs (about 8 minutes)
 //   node scripts/setup.mjs --more-random 500   just adds 500 more random songs to the random pool
+//   node scripts/setup.mjs --favorites         just adds every song by the producers in scripts/favorite-producers.json
 //
 // It remembers your database, site address and admin password in worker/.deploy.json (not part of git).
 import { spawn, spawnSync } from "node:child_process";
@@ -13,7 +14,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { ranked, randomSample, upload, bankStatus, pruneRanks, checkYoutubeKey } from "./bank.mjs";
+import { ranked, randomSample, producerSongs, upload, bankStatus, pruneRanks, checkYoutubeKey } from "./bank.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKER = `${ROOT}worker`;
@@ -180,6 +181,19 @@ if (firstTime || upkeep) {
     if (n) console.log(`${n} songs dropped out of the top 1500, so they left the easy/medium/hard pools.`);
   }
   moreRandom ||= 500;
+}
+// Producers whose every song should be in the game (scripts/favorite-producers.json). Added on the first build,
+// on every --upkeep (to pick up new songs), or alone with --favorites.
+const FAVORITES_FILE = new URL("./favorite-producers.json", import.meta.url);
+if (firstTime || upkeep || args.includes("--favorites")) {
+  let names = [];
+  try { names = JSON.parse(readFileSync(FAVORITES_FILE, "utf8")).producers || []; } catch { /* no list */ }
+  if (names.length) {
+    say(`Adding every song by ${names.join(", ")}`);
+    const favs = await fromVocaDB("the favorite producers' songs", async () => producerSongs(names, { youtubeKey: await youtubeKey() }));
+    await sendSongs(favs);
+    console.log(`${favs.length} songs by favorite producers are in the bank (in the random pool).`);
+  }
 }
 if (moreRandom) {
   say(`Adding ${moreRandom} random songs to the random pool (about ${Math.ceil(moreRandom / 300) + 1} minutes)`);

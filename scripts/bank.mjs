@@ -23,8 +23,8 @@ const BASE = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.error(...a);
 
-async function get(params) {
-  const url = `${API}?${new URLSearchParams(params)}`;
+async function get(params, api = API) {
+  const url = `${api}?${new URLSearchParams(params)}`;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
@@ -222,6 +222,30 @@ export async function ranked(n, { youtubeKey, candidates = Math.max(n * 3, 1000)
   await addViews(pool, { youtubeKey });
   pool.sort((a, b) => b.views.total - a.views.total || b.score - a.score);
   return pool.slice(0, n).map((s, i) => ({ ...s, rank: i + 1 }));
+}
+
+// Every original (with an upload) by each named producer, for scripts/favorite-producers.json. They go in the
+// random pool; songs that are also in the top 1500 keep their rank (the server keeps the rank column).
+export async function producerSongs(names, { youtubeKey } = {}) {
+  const out = [], seen = new Set();
+  for (const name of names) {
+    const found = await get({ query: name, maxResults: 1, sort: "FollowerCount", nameMatchMode: "Auto", lang: "English" }, "https://vocadb.net/api/artists");
+    const artist = found.items?.[0];
+    if (!artist) { log(`No VocaDB artist found for "${name}", skipping.`); continue; }
+    let start = 0, total = Infinity, mine = 0;
+    while (start < total) {
+      const page = await get({ ...BASE, "artistId[]": artist.id, sort: "PublishDate", start, maxResults: 50, getTotalCount: "true" });
+      total = page.totalCount ?? 0;
+      for (const item of page.items || []) {
+        const s = song(item, null, true);
+        if (s && !seen.has(s.id)) { seen.add(s.id); out.push(s); mine++; }
+      }
+      start += 50;
+      if (!page.items?.length) break;
+    }
+    log(`${artist.name}: ${mine} songs`);
+  }
+  return addViews(out, { youtubeKey });
 }
 
 export async function randomSample(n, minScore = 0, { youtubeKey } = {}) {

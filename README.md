@@ -55,6 +55,8 @@ You need a free Cloudflare account and Node.js. This works on a Mac; the steps a
 
 Solve rates are kept.
 
+**Favorite producers:** every song by the producers listed in `scripts/favorite-producers.json` (iyowa, sasakure.UK and PinocchioP for now) is added to the random pool on every build and upkeep. To add someone, put their name in that file as VocaDB writes it, then run `node scripts/setup.mjs --favorites`.
+
 **Just add random songs:** run `node scripts/setup.mjs --more-random 1000`.
 
 **YouTube views:** songs are ranked by total views (every YouTube and NicoNico upload VocaDB lists, added up), and the most-viewed upload is the one that plays. NicoNico views work with no setup. YouTube views need a free YouTube API key, made once:
