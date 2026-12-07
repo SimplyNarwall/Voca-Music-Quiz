@@ -88,11 +88,15 @@ export class ClipPlayer {
     if (!this.current) return;
     log("play", this.current.svc, this.current.id, "at", at, "activation", navigator.userActivation?.hasBeenActive);
     if (this.current.svc === "nico") {
+      // NicoNico's player pauses itself when it seeks (Ethan's debug log: play, then seek -> status 3 = paused,
+      // and it stays paused). So seek first, and keep asking it to play until it really is (see onNico).
+      this.nico.wantPlay = true;
+      this.nico.kicks = 0;
       this.nicoSend("mute", { mute: false });
       this.nicoSend("volumeChange", { volume });
-      this.nicoSend("play");
       const seekTo = at ?? this.nico?.needSeek;
       if (seekTo) { this.nicoSend("seek", { time: Math.round(seekTo * 1000) }); this.nico.needSeek = 0; }
+      this.nicoSend("play");
     } else if (this.yt) {
       this.yt.unMute();
       this.yt.setVolume(Math.round(volume * 100));
@@ -120,7 +124,7 @@ export class ClipPlayer {
   // Pause without unloading. Used when the browser blocked the sound: a paused player starts with sound when the
   // player itself is clicked, while a muted one that's still running would just pause on that click.
   pause() {
-    if (this.current?.svc === "nico") this.nicoSend("pause");
+    if (this.current?.svc === "nico") { if (this.nico) this.nico.wantPlay = false; this.nicoSend("pause"); }
     else if (this.current?.svc === "yt" && this.yt) { try { this.yt.pauseVideo(); } catch { /* not ready */ } }
   }
 
@@ -181,7 +185,19 @@ export class ClipPlayer {
       if (typeof m.data?.currentTime === "number") { this.nico.lastTime = m.data.currentTime; this.nico.lastTimeAt = Date.now(); }
     }
     const p = this.nico.pending;
-    if (!p) return;   // already loaded; nothing to do with later events
+    if (!p) {
+      // Loaded and meant to be playing: if a seek left it paused (status 3), or a seek finished while it isn't
+      // playing, ask again. A few times only, so a real block still ends up asking for a click.
+      const n = this.nico;
+      const stalled = (m.eventName === "playerStatusChange" && m.data?.playerStatus === 3)
+        || (m.eventName === "seekStatusChange" && m.data?.seekStatus === 0 && n.status !== 2);
+      if (n.wantPlay && stalled && n.kicks < 4) {
+        n.kicks += 1;
+        log("nico stalled after play, asking again", n.kicks);
+        setTimeout(() => { if (this.nico === n && n.wantPlay && n.status !== 2) this.nicoSend("play"); }, 150);
+      }
+      return;
+    }
     if (m.eventName === "loadComplete") {
       this.nico.loaded = true;
       // The video exists and the player is up; starting the stream can still take a few seconds, so allow more time.

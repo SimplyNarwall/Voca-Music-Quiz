@@ -100,7 +100,8 @@ async function uploadBank(request, env) {
     const year = /^\d{4}/.test(s.published || "") ? Number(s.published.slice(0, 4)) : null;
     const vocalists = `|${(s.vocalists || []).join("|")}|`;
     const entry = { i: id, n: s.title, r: s.romaji && s.romaji !== s.title ? s.romaji : undefined,
-      a: (s.names || []).filter((x) => x !== s.title && x !== s.romaji).slice(0, 12), ar: s.producers?.join(", ") || s.artist || "",
+      o: s.original && s.original !== s.title ? s.original : undefined,   // the original (usually Japanese) title
+      a: (s.names || []).filter((x) => x !== s.title && x !== s.romaji && x !== s.original).slice(0, 30), ar: s.producers?.join(", ") || s.artist || "",
       v: s.vocalists || [], p: s.score || 0, y: year };
     // Keep a song in the random sample once it's there, even if a later ranked upload doesn't say so.
     stmts.push(env.DB.prepare(

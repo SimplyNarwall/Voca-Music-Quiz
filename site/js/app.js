@@ -3,7 +3,7 @@
 // Structure ported from Mangadle's royale.js.
 
 import CONFIG from "./config.js";
-import { buildIndex, search } from "./picker.js";
+import { buildIndex, search, shownTitles, highlightParts } from "./picker.js";
 import { ClipPlayer } from "./player.js";
 
 const params = new URLSearchParams(location.search);
@@ -644,7 +644,7 @@ function singersText(list = [], shown = 3) {
 }
 
 function makePicker() {
-  const input = h("input", { type: "text", id: "guess", placeholder: "Song title or producer…", autocomplete: "off", "aria-autocomplete": "list", "aria-controls": "sug" });
+  const input = h("input", { type: "text", id: "guess", placeholder: "Song title, producer or singer…", autocomplete: "off", "aria-autocomplete": "list", "aria-controls": "sug" });
   const list = h("ul", { class: "sug", id: "sug", role: "listbox", hidden: true });
   let hits = [], sel = -1;
   const pick = (hit) => {
@@ -659,12 +659,18 @@ function makePicker() {
     if (!songList.length) refreshSongs();   // the page may have opened before the bank was uploaded
     hits = search(index, q, 12);
     sel = hits.length ? 0 : -1;
-    const empty = songList.length ? "No songs match. Try another title or the producer." : "Loading the song list…";
-    list.replaceChildren(...(hits.length ? hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
-      h("span", { class: "s-title" }, hit.entry.n),
-      hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
-      h("span", { class: "s-meta" }, [hit.entry.ar, singersText(hit.entry.v)].filter(Boolean).join(" · feat. "))))
-      : [h("li", { class: "empty" }, empty)]));
+    const empty = songList.length ? "No songs match. Try another title, the producer or a singer." : "Loading the song list…";
+    // Each row: English title, Japanese title, then producer and singers, with the searched words highlighted.
+    // A match on some other title (romaji, another language) is named in small text so the row makes sense.
+    const marked = (text) => highlightParts(text, q).map((part) => (part.hit ? h("mark", {}, part.text) : part.text));
+    list.replaceChildren(...(hits.length ? hits.map((hit, k) => {
+      const e = hit.entry, t = shownTitles(e);
+      const other = hit.matched && ![t.en, t.ja, ...String(e.ar || "").split(/,\s*/), ...(e.v || [])].includes(hit.matched) ? hit.matched : null;
+      return h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (ev) => { ev.preventDefault(); pick(hit); } },
+        h("span", { class: "s-title" }, ...marked(t.en), t.ja ? h("span", { class: "s-ja" }, " ", ...marked(t.ja)) : null),
+        other ? h("span", { class: "s-meta" }, "also called ", ...marked(other)) : null,
+        h("span", { class: "s-meta" }, ...marked(e.ar || ""), e.v?.length ? " · feat. " : "", ...marked(singersText(e.v))));
+    }) : [h("li", { class: "empty" }, empty)]));
     list.hidden = false;
   };
   pickerShow = show;

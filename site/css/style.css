@@ -105,6 +105,8 @@ dialog::backdrop { background: #0005; }
 .sug li.empty:hover { background: transparent; }
 .s-title { font-weight: 600; }
 .s-meta { color: var(--dim); font-size: 12px; }
+.s-ja { font-weight: 400; color: var(--dim); }
+.sug mark { background: #f2d36b; color: #1d232b; border-radius: 2px; padding: 0 1px; }
 .guess-row { justify-content: space-between; }
 .lockout { color: var(--bad); font-size: 13px; }
 .panel.got { color: var(--ok); font-weight: 600; }
