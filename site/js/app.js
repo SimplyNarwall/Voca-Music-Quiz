@@ -735,6 +735,7 @@ function tick() {
   if (!state || !state.round) return;
   const r = state.round, s = state.settings, now = serverNow();
   const veil = $("#veil"), cd = $("#countdown"), bar = $("#timebar"), media = $("#media");
+  if (state.phase !== "round") media.classList.remove("clickable");
   if (!veil) return;
   const showVeil = (text) => { veil.hidden = false; veil.textContent = text; };
   if (state.phase === "loading") {
@@ -759,6 +760,7 @@ function tick() {
     // the clip and ask for a click on the video area. Once it's playing, jump to where everyone else is.
     const blocked = playing && mediaOk && now >= soundCheckAt && now < r.endsAt && !player.isPlaying();
     if (clickWait && player.isPlaying()) { clickWait = false; catchUp(); }
+    media.classList.toggle("clickable", clickWait && now < r.endsAt);
     else if (blocked && !soundRetried) { soundRetried = true; catchUp(); }
     else if (blocked && !clickWait) { clickWait = true; player.pause(); }
     // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.

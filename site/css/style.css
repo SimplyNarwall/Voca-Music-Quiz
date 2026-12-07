@@ -78,6 +78,11 @@ dialog::backdrop { background: #0005; }
 .media, .media .slot, .media iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .media .slot.off { visibility: hidden; }
 .media { transition: filter .25s linear; }
+/* Clicks never reach the video players (they'd open the original video and give the answer away), except while
+   the sound is blocked: then only the middle of the player, where its play button is, takes a click. */
+.media iframe { pointer-events: none; }
+.media.clickable { clip-path: inset(30% 35%); cursor: pointer; }
+.media.clickable iframe { pointer-events: auto; }
 .veil { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; background: #20262f; color: #c3cad4; font-size: 18px; }
 .stage-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #c3cad4; font-size: 18px; text-align: center; pointer-events: none; max-width: 90%; }
 .countdown { position: absolute; top: 8px; right: 12px; font: 700 34px ui-monospace, monospace; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000; }
