@@ -84,7 +84,10 @@ async function fetchJson(url, what) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30_000) });
-      if (res.status === 400 || res.status === 403) throw Object.assign(new Error(`${what}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`), { fatal: true });
+      if (res.status === 400 || res.status === 403) {
+        const body = await res.text();
+        throw Object.assign(new Error(what === "YouTube" ? explainYoutubeError(res.status, body) : `${what}: HTTP ${res.status} ${body.slice(0, 200)}`), { fatal: true });
+      }
       if (!res.ok) throw new Error(`${what}: HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
@@ -92,6 +95,30 @@ async function fetchJson(url, what) {
       await sleep(3000 * (attempt + 1));
     }
   }
+}
+
+// Plain-words explanation of a YouTube API error, for the person running setup.
+export function explainYoutubeError(status, body = "") {
+  let reason = "", message = "";
+  try { const e = JSON.parse(body).error; message = e?.message || ""; reason = e?.errors?.[0]?.reason || e?.details?.[0]?.reason || ""; } catch { /* not JSON */ }
+  const text = `${reason} ${message}`;
+  if (/API_KEY_INVALID|keyInvalid|API key not valid/i.test(text)) return "Google says the key isn't valid. Copy it again from APIs & Services > Credentials (the whole thing, no spaces).";
+  if (/quota/i.test(text)) return "Today's free YouTube allowance is used up. It resets at midnight Pacific time; try again tomorrow.";
+  if (/SERVICE_DISABLED|accessNotConfigured|has not been used|is disabled|Permission denied on the service|API_KEY_SERVICE_BLOCKED|blocked/i.test(text) || status === 403)
+    return "Google refused the key for YouTube. Check two things in console.cloud.google.com:\n" +
+      "  1. The project picker at the top shows the SAME project the key was made in, and under APIs & Services > Enabled APIs,\n" +
+      "     \"YouTube Data API v3\" is listed. If not, search for it and click Enable (it can take a few minutes to start working).\n" +
+      "  2. Under APIs & Services > Credentials, click the key: \"API restrictions\" should be \"Don't restrict key\",\n" +
+      "     or include YouTube Data API v3. \"Application restrictions\" should be None.";
+  return `YouTube answered HTTP ${status}: ${message || body.slice(0, 200)}`;
+}
+
+// Checks a key with one tiny request. Returns null if it works, otherwise a plain-words reason.
+export async function checkYoutubeKey(key) {
+  try {
+    const res = await fetch(`${YT_API}?${new URLSearchParams({ part: "statistics", id: "jhl5afLEKdo", key })}`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30_000) });
+    return res.ok ? null : explainYoutubeError(res.status, await res.text());
+  } catch (err) { return `Couldn't reach YouTube (${err.message}). Check your internet connection.`; }
 }
 
 async function youtubeViews(ids, key) {
@@ -124,7 +151,7 @@ export async function addViews(songs, { youtubeKey } = {}) {
   const all = (svc) => [...new Set(songs.flatMap((s) => s.media[svc]))];
   let yt = new Map(), nico = new Map();
   if (youtubeKey) {
-    try { yt = await youtubeViews(all("yt"), youtubeKey); } catch (err) { log(`Couldn't read YouTube views (${err.message}). Using NicoNico views only.`); }
+    try { yt = await youtubeViews(all("yt"), youtubeKey); } catch (err) { log(`Couldn't read YouTube views, so only NicoNico views count this time.\n${err.message}`); }
   } else log("No YouTube key, so only NicoNico views count (see the README to add one).");
   try { nico = await nicoViews(all("nico")); } catch (err) { log(`Couldn't read NicoNico views (${err.message}).`); }
   for (const s of songs) {

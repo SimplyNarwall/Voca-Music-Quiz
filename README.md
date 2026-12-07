@@ -63,7 +63,7 @@ Solve rates are kept.
 3. Go to **APIs & Services → Credentials**, click **Create credentials → API key**, and copy the key.
 4. Run `node scripts/setup.mjs --upkeep`. The first time it asks for the key; paste it and press Enter. It's saved in `worker/.deploy.json` on your computer only (never uploaded to GitHub).
 
-It's free: an upkeep uses about 5% of the daily allowance, and there's no card needed. To change the key later, run `node scripts/setup.mjs --upkeep --youtube-key YOUR_KEY` (or `--youtube-key none` to go back to NicoNico views only).
+If the key doesn't work, setup says what to check and lets you paste a new key or retry right there. It's free: an upkeep uses about 5% of the daily allowance, and there's no card needed. To change the key later, run `node scripts/setup.mjs --upkeep --youtube-key YOUR_KEY` (or `--youtube-key none` to go back to NicoNico views only).
 
 **Solve rates:** every time a song is played, the game records how many players heard it and how many got it, and the answer screen shows the all-time rate. If a song's clip won't play for anyone 3 times in a row, it's skipped until the next upkeep.
 

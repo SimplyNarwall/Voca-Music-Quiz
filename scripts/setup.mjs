@@ -13,7 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { ranked, randomSample, upload, bankStatus, pruneRanks } from "./bank.mjs";
+import { ranked, randomSample, upload, bankStatus, pruneRanks, checkYoutubeKey } from "./bank.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKER = `${ROOT}worker`;
@@ -124,12 +124,23 @@ const fromVocaDB = async (what, fn) => {
 // YouTube views need a free API key (README: "YouTube views"). Asked once, kept in worker/.deploy.json.
 const keyArg = opt("--youtube-key");
 if (keyArg != null) { state.youtubeKey = keyArg === "none" ? "" : keyArg; save(); }
+let keyChecked = false;
 const youtubeKey = async () => {
   if (state.youtubeKey == null) {
     console.log("\nSongs are ranked by views. To count YouTube views, paste a YouTube API key (see the README, \"YouTube views\").");
     state.youtubeKey = await ask("YouTube API key (or just press Enter to count NicoNico views only): ");
     save();
   }
+  // Test the key before the long download, and let it be fixed or replaced right here.
+  while (state.youtubeKey && !keyChecked) {
+    const problem = await checkYoutubeKey(state.youtubeKey);
+    if (!problem) { console.log("YouTube key works."); break; }
+    console.log(`\n\x1b[33mThe YouTube key didn't work.\x1b[0m ${problem}\n`);
+    const answer = await ask("Paste a new key, or type r to try this key again after fixing it, or press Enter to skip YouTube views this time: ");
+    if (!answer) return undefined;
+    if (answer.toLowerCase() !== "r") { state.youtubeKey = answer; save(); }
+  }
+  keyChecked = true;
   return state.youtubeKey || undefined;
 };
 let current = 0;
