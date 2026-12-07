@@ -55,7 +55,7 @@ You need a free Cloudflare account and Node.js. This works on a Mac; the steps a
 
 Solve rates are kept.
 
-**Favorite producers:** every song by the producers listed in `scripts/favorite-producers.json` (iyowa, sasakure.UK and PinocchioP for now) is added to the random pool on every build and upkeep. To add someone, put their name in that file as VocaDB writes it, then run `node scripts/setup.mjs --favorites`.
+**Favorite producers:** every song by the producers listed in `scripts/favorite-producers.json` (iyowa, sasakure.UK, PinocchioP and frog96 for now) is added to the random pool on every build and upkeep. To add someone, put their name in that file as VocaDB writes it, then run `node scripts/setup.mjs --favorites`.
 
 **Just add random songs:** run `node scripts/setup.mjs --more-random 1000`.
 
