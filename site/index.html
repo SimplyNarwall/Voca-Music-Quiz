@@ -6,15 +6,15 @@
   <title>Voca Music Quiz</title>
   <meta name="description" content="Hear a Vocaloid clip, name the song, beat your friends.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <script>try { if (localStorage.getItem("vmq:theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}</script>
 </head>
 <body data-view="landing">
   <header class="topbar">
     <a class="logo" href="./">Voca <span>Music Quiz</span></a>
     <div class="topbar-right">
       <label class="vol" title="Volume">🔊 <input type="range" id="volume" min="0" max="100" value="60" aria-label="Volume"></label>
+      <button class="icon-btn" id="theme-btn" aria-label="Switch to dark mode" title="Dark mode">☾</button>
       <button class="icon-btn" aria-label="How to play" onclick="document.getElementById('help').showModal()">?</button>
     </div>
   </header>
@@ -33,7 +33,8 @@
       <li>The video is hidden at first. Partway through it appears blurred and sharpens as time runs out, and the release date appears as a hint.</li>
       <li>Answering sooner scores more. The release date hint takes some points off once it appears, and so does each player who got it before you.</li>
       <li><b>Points ladder:</b> the highest total after the set number of songs wins.</li>
-      <li><b>Battle royale:</b> every few songs, the lowest scorer since the last elimination loses a life. Last one standing wins.</li>
+      <li><b>Battle royale:</b> miss a song and you lose a life (if nobody gets it, nobody loses one). Last one standing wins.</li>
+      <li><b>Speed royale:</b> every few songs, the lowest scorer since the last elimination loses a life, so answering fast matters. Last one standing wins.</li>
       <li>A wrong guess shows up for everyone and locks you out for a second. Everyone still guessing can vote to skip.</li>
     </ul>
     <form method="dialog"><button class="btn primary">Got it</button></form>

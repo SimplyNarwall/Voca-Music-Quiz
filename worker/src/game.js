@@ -14,12 +14,13 @@
 // A round goes: loading (everyone's player buffers the clip, paused) -> round (clip plays,
 // hints appear on a shared timer, points fall) -> break (answer shown) -> next round.
 
-export const MODES = ["royale", "ladder"];
+export const MODES = ["royale", "ladder", "speed"];
 export const POOLS = ["easy", "medium", "hard", "random"];
 export const SOURCES = ["nico", "yt"];
 
 export const DEFAULT_SETTINGS = {
-  mode: "royale",           // royale = lives and eliminations; ladder = highest total after `rounds` rounds
+  mode: "royale",           // royale = miss a song, lose a life (AMQ style); ladder = highest total after `rounds` rounds;
+                            // speed = every few songs the lowest scorer loses a life (Mangadle's royale)
   rounds: 15,               // ladder only
   odds: { easy: 30, medium: 50, hard: 20, random: 0 },
   // Song filters, like AMQ's lobby sliders. Applied on top of the pools. 0 = no limit.
@@ -37,8 +38,9 @@ export const DEFAULT_SETTINGS = {
   orderStep: 50,            // each earlier correct guess this round takes this much off
   guessLimit: 0,            // 0 = unlimited
   lockoutSeconds: 1,
-  roundsPerElimination: 3,  // royale only
-  lives: 1,                 // royale only
+  roundsPerElimination: 3,  // speed only
+  lives: 3,                 // royale only
+  speedLives: 1,            // speed only
   breakSeconds: 12,
   maxPlayers: 12,
 };
@@ -46,7 +48,7 @@ export const DEFAULT_SETTINGS = {
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
   hintStep: [0, 1000], orderStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
-  roundsPerElimination: [1, 10], lives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
+  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
 };
 
 // Hints that appear at these fractions of the round, each taking hintStep off a correct answer.
@@ -56,7 +58,7 @@ export const HINTS = [
   { key: "released", at: 0.4 },
 ];
 const START_DELAY_MS = 1200;        // after everyone has loaded, play starts this much later on every screen
-const LOAD_TIMEOUT_MS = 15_000;     // don't wait longer than this for slow players
+const LOAD_TIMEOUT_MS = 8_000;      // don't wait longer than this for slow players
 const MAX_SWAPS = 3;                // if nobody can play a clip, try this many other songs
 const HOST_GRACE_MS = 15_000;
 const LOBBY_GHOST_MS = 30_000;
@@ -81,6 +83,8 @@ export class RoomGame {
     this.roundNumber = 0;
     this.roundsSinceElimination = 0;
     this.used = new Set();
+    this.next = null;            // the song everyone buffers during the break
+    this.nextToken = 0;
     this.chat = [];
     this.lastEliminated = [];
     this.timers = {};
@@ -134,6 +138,7 @@ export class RoomGame {
       case "chat": return this.onChat(p, msg);
       case "guess": return this.onGuess(p, msg);
       case "loaded": return this.onLoaded(p, msg);
+      case "preloaded": return this.onPreloaded(p, msg);
       case "skip": return this.onSkip(p);
       case "settings": return this.onSettings(p, msg);
       case "start": return this.onStart(p);
@@ -156,7 +161,7 @@ export class RoomGame {
       p = {
         id: pid, name, order: this.joinOrder++, connected: true, leftAt: null,
         role: midGame ? "spectator" : "player",
-        alive: !midGame, lives: this.settings.lives, stage: 0, total: 0, place: null, r: null,
+        alive: !midGame, lives: this.startLives(), stage: 0, total: 0, place: null, r: null,
         correctCount: 0, outRound: null, ready: false,
       };
       this.players.set(pid, p);
@@ -227,12 +232,13 @@ export class RoomGame {
       if (POOLS.some((k) => o[k] > 0)) next.odds = o;
     }
     this.settings = next;
-    for (const q of this.players.values()) q.lives = next.lives;
+    for (const q of this.players.values()) q.lives = this.startLives();
     this.broadcast();
   }
 
-  // One player is enough for the ladder (practice); royale needs two.
-  minPlayers() { return this.settings.mode === "royale" ? 2 : 1; }
+  // One player is enough for the ladder (practice); the royales need two.
+  minPlayers() { return this.settings.mode === "ladder" ? 1 : 2; }
+  startLives() { return this.settings.mode === "speed" ? this.settings.speedLives : this.settings.lives; }
 
   onStart(p) {
     if (p.id !== this.hostId || this.phase !== "lobby") return;
@@ -251,7 +257,7 @@ export class RoomGame {
   resetPlayers() {
     for (const [id, q] of this.players) {
       if (!q.connected) { this.players.delete(id); continue; }
-      Object.assign(q, { role: "player", alive: true, lives: this.settings.lives, stage: 0, total: 0, place: null, r: null, correctCount: 0, outRound: null, ready: false });
+      Object.assign(q, { role: "player", alive: true, lives: this.startLives(), stage: 0, total: 0, place: null, r: null, correctCount: 0, outRound: null, ready: false });
     }
   }
 
@@ -265,50 +271,85 @@ export class RoomGame {
     this.clearTimer("toLobby");
     this.phase = "lobby";
     this.round = null;
+    this.next = null;
+    this.nextToken++;
     this.resetPlayers();
     if (!this.players.size) this.closeSoon();
     this.broadcast();
   }
 
   // --------------------------------------------------------------- rounds --
+  // One unplayed song from the pool mix (falls back to other pools, then allows repeats).
+  async pickSong() {
+    const pool = this.pickPool();
+    const order = [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
+    for (const attempt of [[...this.used], []]) {
+      if (attempt.length === 0 && this.used.size) this.used.clear();   // everything seen: allow repeats
+      for (const x of order) {
+        const song = await this.io.loadSong(x, attempt, this.settings.filters);
+        if (song) { this.used.add(song.id); return { song, pool: x }; }
+      }
+    }
+    return null;
+  }
+
   async startRound(swaps = 0) {
     if (this.loadingSong) return;
-    this.loadingSong = true;
     this.clearRoundTimers();
+    // Normally the next song was picked during the break and everyone has already buffered it.
+    const next = swaps === 0 ? this.next : null;
+    this.next = null;
+    if (next) return this.prepareRound(next.song, next.pool, next.swaps, next);
+    this.loadingSong = true;
     try {
-      const pool = this.pickPool();
-      const order = [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
-      let song = null, used = pool;
-      for (const attempt of [[...this.used], []]) {
-        if (attempt.length === 0 && this.used.size) this.used.clear();   // everything seen: allow repeats
-        for (const x of order) {
-          song = await this.io.loadSong(x, attempt, this.settings.filters);
-          if (song) { used = x; break; }
-        }
-        if (song) break;
-      }
+      const picked = await this.pickSong();
       if (this.closed) return;
       if (this.phase === "paused") { this.pausedFrom = "break"; return; }
-      if (!song) {
+      if (!picked) {
         this.phase = "lobby";
         this.system("No songs in the bank match these settings (check the filters), so the game can't start.");
         return this.broadcast();
       }
-      this.used.add(song.id);
-      this.prepareRound(song, used, swaps);
+      this.prepareRound(picked.song, picked.pool, swaps);
     } finally {
       this.loadingSong = false;
     }
   }
 
-  // Loading phase: everyone buffers the clip (paused, muted) and says when they're ready.
-  prepareRound(song, pool, swaps = 0) {
-    // Start between startMin% and startMax% of the song, leaving room for the whole snippet.
+  // Where the clip starts (between startMin% and startMax%, leaving room for the whole snippet) and which uploads to try.
+  clipFor(song) {
     const len = Math.max(30, Number(song.lengthSeconds) || 180);
     const { startMin, startMax, roundSeconds } = this.settings;
     const pct = (startMin + this.random() * (startMax - startMin)) / 100;
     const offset = Math.max(0, Math.min(Math.floor(len * pct), Math.floor(len - roundSeconds - 2)));
-    const media = mediaOrder(song, this.settings.source);
+    return { media: mediaOrder(song, this.settings.source), offset };
+  }
+
+  // During the break: pick the next song and have everyone buffer it in a hidden player, so the next round
+  // starts at once. If it won't play for anyone (NicoNico and YouTube both fail), pick another one.
+  async prepareNext(swaps = 0) {
+    const token = ++this.nextToken;
+    this.next = null;
+    const picked = await this.pickSong();
+    if (token !== this.nextToken || this.phase !== "break" || !picked) return;
+    this.next = { ...picked, ...this.clipFor(picked.song), key: token, swaps, results: new Map() };
+    this.broadcast();
+  }
+
+  onPreloaded(p, msg) {
+    const n = this.next;
+    if (this.phase !== "break" || !n || msg.key !== n.key) return;
+    n.results.set(p.id, msg.ok !== false);
+    const waiting = [...this.players.values()].filter((q) => q.connected && (q.role === "player" || q.role === "spectator") && !n.results.has(q.id));
+    if (!waiting.length && ![...n.results.values()].some(Boolean) && n.swaps < MAX_SWAPS) {
+      this.system("The next clip wouldn't play for anyone, so I picked another song.");
+      this.prepareNext(n.swaps + 1);
+    }
+  }
+
+  // Loading phase: everyone buffers the clip (paused, muted) and says when they're ready.
+  prepareRound(song, pool, swaps = 0, clip = this.clipFor(song)) {
+    const { media, offset } = clip;
     this.round = {
       number: this.roundNumber + 1, pool, song, media, offset, swaps,
       hints: HINTS.filter((h) => hintValue(song, h.key) !== null).map((h) => h.key),
@@ -320,6 +361,7 @@ export class RoomGame {
       q.ready = false;
     }
     this.phase = "loading";
+    this.round.loadUntil = this.io.now() + LOAD_TIMEOUT_MS;
     this.timer("loadTimeout", LOAD_TIMEOUT_MS, () => this.beginRound(true));
     this.broadcast();
   }
@@ -462,11 +504,14 @@ export class RoomGame {
     for (const q of this.players.values()) q.ready = false;
     this.lastEliminated = [];
     let over = false;
-    if (this.settings.mode === "royale") {
-      this.roundsSinceElimination += 1;
-      if (this.roundsSinceElimination >= this.settings.roundsPerElimination) {
-        this.roundsSinceElimination = 0;
-        this.eliminate();
+    if (this.settings.mode === "royale" || this.settings.mode === "speed") {
+      if (this.settings.mode === "royale") this.missLosesLife();
+      else {
+        this.roundsSinceElimination += 1;
+        if (this.roundsSinceElimination >= this.settings.roundsPerElimination) {
+          this.roundsSinceElimination = 0;
+          this.eliminate();
+        }
       }
       const alive = this.living();
       if (alive.length <= 1) {
@@ -487,6 +532,7 @@ export class RoomGame {
     r.nextAt = this.io.now() + this.settings.breakSeconds * 1000;
     this.timer("break", this.settings.breakSeconds * 1000, () => this.startRound());
     this.broadcast();
+    this.prepareNext();
   }
 
   // Ladder: places by total, ties share a place.
@@ -498,6 +544,28 @@ export class RoomGame {
 
   // Royale: the lowest stage score loses a life (bottom 2 while 6+ are alive). Ties at the cutoff
   // all lose one, unless that's everyone, in which case nobody does.
+  // Battle royale (AMQ style): everyone still in who didn't get this song loses a life.
+  // If nobody got it, nobody loses one.
+  missLosesLife() {
+    const alive = this.living();
+    const missed = alive.filter((p) => !p.r?.correct);
+    if (!missed.length) return;
+    if (missed.length === alive.length) { this.system("Nobody got that one, so nobody loses a life"); return; }
+    this.takeLives(alive, missed);
+  }
+
+  takeLives(alive, hit) {
+    const out = [];
+    for (const p of hit) {
+      p.lives -= 1;
+      if (p.lives <= 0) { p.alive = false; out.push(p); }
+      else this.system(`${p.name} loses a life (${p.lives} left)`, "elim");
+    }
+    const place = alive.length - out.length + 1;
+    for (const p of out) { p.place = place; p.outRound = this.roundNumber; this.system(`${p.name} is eliminated (#${place})`, "elim"); }
+    this.lastEliminated = out.map((p) => p.id);
+  }
+
   eliminate() {
     const alive = this.living();
     const n = alive.length >= DOUBLE_ELIMINATION_AT ? 2 : 1;
@@ -506,17 +574,7 @@ export class RoomGame {
     const hit = alive.filter((p) => p.stage <= cutoff);
     if (hit.length === alive.length) {
       this.system("Everyone tied at the bottom, so nobody loses a life");
-    } else {
-      const out = [];
-      for (const p of hit) {
-        p.lives -= 1;
-        if (p.lives <= 0) { p.alive = false; out.push(p); }
-        else this.system(`${p.name} loses a life (${p.lives} left)`, "elim");
-      }
-      const place = alive.length - out.length + 1;
-      for (const p of out) { p.place = place; p.outRound = this.roundNumber; this.system(`${p.name} is eliminated (#${place})`, "elim"); }
-      this.lastEliminated = out.map((p) => p.id);
-    }
+    } else this.takeLives(alive, hit);
     for (const p of alive) p.stage = 0;
   }
 
@@ -602,10 +660,11 @@ export class RoomGame {
       for (const k of r.revealed) hints[k] = hintValue(s, k);
       round = {
         number: r.number, pool: r.pool, media: r.media, offset: r.offset,
-        startedAt: r.startedAt, endsAt: r.endsAt, nextAt: r.nextAt || null,
+        startedAt: r.startedAt, endsAt: r.endsAt, loadUntil: r.loadUntil || null, nextAt: r.nextAt || null,
         lobbyAt: this.phase === "over" ? r.lobbyAt || null : null,
         hintKeys: r.hints, hintAt: Object.fromEntries(HINTS.map((h) => [h.key, h.at])), revealed: r.revealed, hints,
         answer: showAnswer ? answerOf(s) : null,
+        next: this.phase === "break" && this.next ? { key: this.next.key, media: this.next.media, offset: this.next.offset } : null,
         endedBy: showAnswer ? r.endedBy : null,
         pointsNow: inRound && this.io.now() >= r.startedAt ? this.pointsNow() : null,
       };

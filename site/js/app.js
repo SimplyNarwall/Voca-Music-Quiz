@@ -55,7 +55,10 @@ let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
 let playing = false;
-let player = null;
+let player = null;            // the clip on screen
+let pre = null;               // a hidden second player that buffers the next song during the break
+let preKey = null, preLoad = null;
+const clipKey = (media, offset) => `${media.map((m) => `${m.svc}:${m.id}`).join(",")}@${offset}`;
 
 const serverNow = () => Date.now() + clockOffset;
 const me = () => state?.players.find((p) => p.id === myId());
@@ -67,6 +70,28 @@ $("#volume").addEventListener("input", () => {
   try { localStorage.setItem("vmq:volume", $("#volume").value); } catch { /* storage off */ }
   player?.setVolume(volume());
 });
+
+let songsLoading = null;
+let pickerShow = null;        // re-runs the open dropdown's search once the song list arrives
+function refreshSongs() {
+  songsLoading ??= loadSongs().finally(() => { songsLoading = null; pickerShow?.(); });
+  return songsLoading;
+}
+
+// Light by default; the top-right button switches to dark and remembers it.
+function showTheme() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const btn = $("#theme-btn");
+  btn.textContent = dark ? "☀" : "☾";
+  btn.title = btn.ariaLabel = dark ? "Switch to light mode" : "Switch to dark mode";
+}
+$("#theme-btn").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  if (dark) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("vmq:theme", dark ? "dark" : "light"); } catch { /* storage off */ }
+  showTheme();
+});
+showTheme();
 
 async function loadSongs() {
   try {
@@ -81,6 +106,7 @@ function showLanding(message = "") {
   leaving = true;
   if (ws) { try { ws.close(); } catch { /* closed */ } ws = null; }
   player?.stop();
+  pre?.stop();
   state = null; lobbyBuilt = false; guessKey = null; mediaKey = null;
   document.body.dataset.view = "landing";
   const name = h("input", { type: "text", id: "name-input", maxlength: 20, placeholder: "Your name", value: savedName(), autocomplete: "off" });
@@ -115,7 +141,7 @@ function showLanding(message = "") {
   };
   $("#app").replaceChildren(h("section", { class: "panel landing" },
     h("h1", {}, "Name that ", h("span", {}, "Vocaloid"), " song"),
-    h("p", { class: "muted" }, "Everyone hears the same clip. Pick the song from the list before your friends do. Play a points ladder or a battle royale."),
+    h("p", { class: "muted" }, "Everyone hears the same clip. Pick the song from the list before your friends do. Play a points ladder, a battle royale or a speed royale."),
     h("label", { class: "field-label", for: "name-input" }, "Your name"), name,
     h("div", { class: "landing-actions" },
       h("button", { class: "btn primary", onclick: create }, "Create a room"),
@@ -131,6 +157,7 @@ function enterRoom(c) {
   history.replaceState(null, "", `?room=${code}${extra}`);
   leaving = false;
   retries = 0;
+  if (!songList.length) refreshSongs();
   buildRoomShell();
   connect();
 }
@@ -198,7 +225,11 @@ function buildRoomShell() {
           if (text) send({ t: "chat", text });
           chatInput.value = "";
         } }, chatInput, h("button", { class: "btn" }, "Send")))));
-  player = new ClipPlayer($("#media"));
+  const slots = [h("div", { class: "slot" }), h("div", { class: "slot off" })];
+  $("#media").replaceChildren(...slots);
+  player = new ClipPlayer(slots[0]);
+  pre = new ClipPlayer(slots[1]);
+  preKey = null; preLoad = null;
 }
 
 function addChat(entry) {
@@ -232,7 +263,8 @@ function render() {
 function renderRoombar() {
   const s = state.settings, r = state.round;
   const link = `${location.origin}${location.pathname}?room=${state.code}`;
-  const mode = s.mode === "ladder" ? `Points ladder · ${s.rounds} songs` : `Battle royale · ${s.lives} ${s.lives === 1 ? "life" : "lives"}`;
+  const lives = s.mode === "speed" ? s.speedLives : s.lives;
+  const mode = s.mode === "ladder" ? `Points ladder · ${s.rounds} songs` : `${MODE_NAME[s.mode]} · ${lives} ${lives === 1 ? "life" : "lives"}`;
   const inSong = state.phase === "round" || state.phase === "loading";
   const elimIn = state.roundsUntilElimination - (inSong ? 1 : 0);
   const where = !r || state.phase === "lobby" ? "Lobby"
@@ -267,7 +299,7 @@ function renderPlayers() {
     h("div", { class: "avatar", "aria-hidden": "true" }, (p.name[0] || "?").toUpperCase()),
     h("div", { class: "pname" }, p.name, p.id === state.hostId ? " 👑" : ""),
     lobby ? null : h("div", { class: "pscore" },
-      state.settings.mode === "royale" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
+      state.settings.mode !== "ladder" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
       p.alive ? fmt(p.total) : `#${p.place ?? "?"}`),
     p.skip && state.phase === "round" ? h("div", { class: "muted small" }, "skip") : null)),
   spectators.length ? h("p", { class: "muted small" }, `Watching: ${spectators.map((p) => p.name).join(", ")}`) : "");
@@ -278,31 +310,65 @@ function renderPlayers() {
 // break/over: keep playing, unblurred; lobby: stop.
 function syncMedia() {
   const r = state.round;
-  if (!r || state.phase === "lobby") { if (mediaKey) { player.stop(); mediaKey = null; playing = false; } return; }
-  const key = `${r.number}:${r.media.map((m) => m.id).join(",")}:${r.offset}`;
+  const dropPre = () => { pre.stop(); preKey = null; preLoad = null; };
+  if (!r || state.phase === "lobby") { if (mediaKey) { player.stop(); mediaKey = null; playing = false; } dropPre(); return; }
+  const comments = state.settings.comments !== "off";
+  // Break: buffer the next song (muted, paused) while this one's answer shows. NicoNico first, then YouTube;
+  // the server picks another song if it won't play for anyone.
+  if (state.phase === "break" && r.next) {
+    const key = clipKey(r.next.media, r.next.offset);
+    if (key !== preKey) {
+      preKey = key;
+      pre.comments = comments;
+      const serverKey = r.next.key;
+      preLoad = pre.load(r.next.media, r.next.offset);
+      preLoad.then((ok) => { if (preKey === key) send({ t: "preloaded", key: serverKey, ok }); });
+    }
+  }
+  const key = `${r.number}:${clipKey(r.media, r.offset)}`;
   if (state.phase === "loading" && key !== mediaKey) {
     mediaKey = key;
     mediaOk = false;
     playing = false;
-    player.comments = state.settings.comments !== "off";
-    player.load(r.media, r.offset).then((ok) => {
+    let ready;
+    if (preLoad && preKey === clipKey(r.media, r.offset)) {
+      // Already buffered: swap the hidden player in.
+      const p = pre, waiting = preLoad;
+      player.stop();
+      [player, pre] = [pre, player];
+      player.box.classList.remove("off");
+      pre.box.classList.add("off");
+      preKey = null; preLoad = null;
+      ready = waiting.then((ok) => ok || p.load(r.media, r.offset));
+    } else {
+      dropPre();
+      player.comments = comments;
+      ready = player.load(r.media, r.offset);
+    }
+    ready.then((ok) => {
       if (key !== mediaKey) return;
       mediaOk = ok;
       send({ t: "loaded", ok });
     });
   }
-  if (state.phase === "paused" && mediaKey) { player.stop(); playing = false; mediaKey = null; }
+  if (state.phase === "paused" && mediaKey) { player.stop(); dropPre(); playing = false; mediaKey = null; }
 }
 
 // ------------------------------------------------------------------ lobby --
-const NUM_FIELDS = [
+const CLIP_FIELDS = [
   ["roundSeconds", "Snippet length (seconds)"],
   ["blurFrom", "Blurred video appears at (% of the snippet)"],
   ["startMin", "Clip starts from (% into the song)"],
   ["startMax", "Clip starts by (% into the song)"],
-  ["rounds", "Songs (ladder)", "ladder"],
-  ["lives", "Lives (royale)", "royale"],
-  ["roundsPerElimination", "Songs per elimination (royale)", "royale"],
+];
+// Shown under the mode tabs: the mode's own settings first, then the scoring and rules both modes use.
+const MODE_TABS = [["ladder", "Points ladder"], ["royale", "Battle royale"], ["speed", "Speed royale"]];
+const MODE_NAME = Object.fromEntries(MODE_TABS);
+const NUM_FIELDS = [
+  ["rounds", "Number of songs", "ladder"],
+  ["lives", "Lives", "royale"],
+  ["speedLives", "Lives", "speed"],
+  ["roundsPerElimination", "Songs per elimination", "speed"],
   ["maxPoints", "Points at the start"],
   ["minPoints", "Points at the end"],
   ["hintStep", "Points lost once the release date shows"],
@@ -319,16 +385,21 @@ const FILTER_FIELDS = [
   ["maxScore", "VocaDB rating at most (0 = any)"],
 ];
 
-// The most common singers in the bank, by voicebank family ("Hatsune Miku V4X" counts as Hatsune Miku).
-function topVocalists() {
+// Every singer in the bank, most songs first, with voicebank variants merged into one name.
+let singerCache = null;
+function allVocalists() {
+  if (singerCache?.list === songList) return singerCache.names;
   const count = new Map();
   for (const e of songList) {
     for (const v of new Set((e.v || []).map((x) => x.replace(/\s+(V\d.*|NT|AI|SV|English|Append.*|\(.*\))$/i, "").trim()))) {
       count.set(v, (count.get(v) || 0) + 1);
     }
   }
-  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([name]) => name);
+  const names = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  singerCache = { list: songList, names };
+  return names;
 }
+const topVocalists = () => allVocalists().slice(0, 24);
 
 function renderLobby() {
   const s = state.settings;
@@ -344,7 +415,6 @@ function renderLobby() {
     $("#lobby").replaceChildren(h("section", { class: "panel lobby" },
       h("h2", { id: "lobby-title" }),
       h("div", { class: "settings-grid" },
-        select("mode", "Mode", [["royale", "Battle royale"], ["ladder", "Points ladder"]]),
         select("source", "Play clips from", [["nico", "NicoNico first, YouTube backup"], ["yt", "YouTube first, NicoNico backup"]]),
         check("blur", "Show the video blurred partway through, sharpening to the end"),
         select("comments", "NicoNico comments", [["on", "On whenever the video shows"], ["off", "Off"]])),
@@ -353,12 +423,30 @@ function renderLobby() {
       h("h3", { class: "section-label" }, "Song filters"),
       h("div", { class: "settings-grid" }, FILTER_FIELDS.map(([k, label]) => num(`filters.${k}`, label, { min: 0 }))),
       h("div", { class: "vocalists", id: "vocalists" }),
-      h("h3", { class: "section-label" }, "Clip and scoring"),
-      h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
-        const el = num(k, label);
-        if (only) el.dataset.only = only;
-        return el;
-      })),
+      h("label", { class: "setting singer-add", id: "singer-add" }, h("span", {}, "Add any singer from the bank (type to search)"),
+        h("input", { type: "text", list: "singer-list", id: "singer-input", placeholder: "e.g. GUMI, flower, Kafu…", autocomplete: "off",
+          onchange: (e) => {
+            const want = e.target.value.trim().toLowerCase();
+            const name = allVocalists().find((v) => v.toLowerCase() === want);
+            if (!name || !isHost()) return;
+            const next = new Set(state.settings.filters.vocalists || []);
+            next.add(name);
+            e.target.value = "";
+            send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
+          } }),
+        h("datalist", { id: "singer-list" })),
+      h("h3", { class: "section-label" }, "Clip"),
+      h("div", { class: "settings-grid" }, CLIP_FIELDS.map(([k, label]) => num(k, label))),
+      h("div", { class: "mode-box" },
+        h("div", { class: "tabs", role: "tablist", "aria-label": "Game mode" }, MODE_TABS.map(([mode, label]) =>
+          h("button", { class: "tab", role: "tab", "data-mode": mode, onclick: () => isHost() && send({ t: "settings", settings: { mode } }) }, label))),
+        h("div", { class: "tab-panel", role: "tabpanel" },
+          h("p", { class: "muted small mode-blurb", id: "mode-blurb" }),
+          h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
+            const el = num(k, label);
+            if (only) el.dataset.only = only;
+            return el;
+          })))),
       h("p", { class: "muted small", id: "bank-note" }),
       h("div", { class: "row", id: "lobby-actions" })));
     lobbyBuilt = true;
@@ -372,6 +460,17 @@ function renderLobby() {
     input.disabled = !host;
   }
   for (const el of document.querySelectorAll("#lobby [data-only]")) el.hidden = el.dataset.only !== s.mode;
+  for (const tab of document.querySelectorAll("#lobby .tab")) {
+    const on = tab.dataset.mode === s.mode;
+    tab.classList.toggle("on", on);
+    tab.setAttribute("aria-selected", on);
+    tab.disabled = !host && !on;
+  }
+  $("#mode-blurb").textContent = {
+    ladder: "Everyone plays every song. Highest total after the last song wins.",
+    royale: "Miss a song and you lose a life. If nobody gets it, nobody loses one. Last player standing wins.",
+    speed: "Every few songs, the lowest scorer loses a life, so answering fast matters. Last player standing wins.",
+  }[s.mode];
   const picked = new Set(s.filters.vocalists || []);
   $("#vocalists").replaceChildren(
     h("span", { class: "muted small" }, picked.size ? "Only songs sung by: " : "Singers (none picked = any): "),
@@ -382,9 +481,13 @@ function renderLobby() {
         if (next.has(v)) next.delete(v); else next.add(v);
         send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
       } }, v)));
+  const all = allVocalists();
+  const dl = $("#singer-list");
+  if (dl.dataset.n !== String(all.length)) { dl.dataset.n = all.length; dl.replaceChildren(...all.map((v) => h("option", { value: v }))); }
+  $("#singer-add").hidden = !host || all.length <= 24;
   $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run scripts/bank.py --upload (see the README).";
   const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
-  const need = s.mode === "royale" ? 2 : 1;
+  const need = s.mode === "ladder" ? 1 : 2;
   $("#lobby-actions").replaceChildren(host
     ? h("button", { class: "btn primary", disabled: seated < need, onclick: () => send({ t: "start" }) },
       seated < need ? `Waiting for at least ${need} players` : `Start (${seated} ${seated === 1 ? "player" : "players"})`)
@@ -429,6 +532,13 @@ function renderGuessBox() {
   $("#guess-note").textContent = mine.alive ? "" : "You're out, so guesses are just for fun.";
 }
 
+// "Hatsune Miku, GUMI, IA +2 more": the first few singers, then a count.
+function singersText(list = [], shown = 3) {
+  if (!list.length) return "";
+  const extra = list.length - shown;
+  return list.slice(0, shown).join(", ") + (extra > 0 ? ` +${extra} more` : "");
+}
+
 function makePicker() {
   const input = h("input", { type: "text", id: "guess", placeholder: "Song title or producer…", autocomplete: "off", "aria-autocomplete": "list", "aria-controls": "sug" });
   const list = h("ul", { class: "sug", id: "sug", role: "listbox", hidden: true });
@@ -440,15 +550,22 @@ function makePicker() {
     list.hidden = true;
   };
   const show = () => {
-    hits = search(index, input.value, 12);
+    const q = input.value.trim();
+    if (!q) { hits = []; list.hidden = true; return; }
+    if (!songList.length) refreshSongs();   // the page may have opened before the bank was uploaded
+    hits = search(index, q, 12);
     sel = hits.length ? 0 : -1;
-    list.replaceChildren(...hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
+    const empty = songList.length ? "No songs match. Try another title or the producer." : "Loading the song list…";
+    list.replaceChildren(...(hits.length ? hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
       h("span", { class: "s-title" }, hit.entry.n),
       hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
-      h("span", { class: "s-meta" }, [hit.entry.ar, hit.entry.y].filter(Boolean).join(" · ")))));
-    list.hidden = !hits.length;
+      h("span", { class: "s-meta" }, [hit.entry.ar, singersText(hit.entry.v)].filter(Boolean).join(" · feat. "))))
+      : [h("li", { class: "empty" }, empty)]));
+    list.hidden = false;
   };
+  pickerShow = show;
   input.addEventListener("input", show);
+  input.addEventListener("focus", show);
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" && hits.length) { e.preventDefault(); sel = (sel + 1) % hits.length; }
     else if (e.key === "ArrowUp" && hits.length) { e.preventDefault(); sel = (sel - 1 + hits.length) % hits.length; }
@@ -501,7 +618,8 @@ function tick() {
   const showVeil = (text) => { veil.hidden = false; veil.textContent = text; };
   if (state.phase === "loading") {
     const ready = state.players.filter((p) => p.loaded).length;
-    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready`);
+    const left = r.loadUntil ? Math.max(0, Math.ceil((r.loadUntil - now) / 1000)) : null;
+    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready${left !== null ? ` (starting in ${left}s at most)` : ""}`);
     cd.textContent = "";
     bar.style.width = "100%";
   } else if (state.phase === "round") {

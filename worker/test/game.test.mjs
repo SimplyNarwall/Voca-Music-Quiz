@@ -106,8 +106,8 @@ test("ladder mode ends after the set number of rounds with places by total", asy
   assert.equal(f.game.players.get("b").place, 2);
 });
 
-test("royale eliminates the lowest scorer after roundsPerElimination rounds", async () => {
-  const f = await twoPlayers({ mode: "royale", roundsPerElimination: 1 });
+test("speed royale eliminates the lowest scorer after roundsPerElimination rounds", async () => {
+  const f = await twoPlayers({ mode: "speed", roundsPerElimination: 1 });
   f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
   await f.advance(1200);
   f.game.message(2, { t: "guess", id: f.game.round.song.id, name: "x" });
@@ -141,4 +141,62 @@ test("clip start stays within the % range and leaves room for the snippet", asyn
   assert.ok(f.game.round.offset <= 200 - 32);
   const g = await twoPlayers({ startMin: 0, startMax: 0 });
   assert.equal(g.game.round.offset, 0);
+});
+
+async function playToBreak(f) {
+  f.game.message(1, { t: "loaded", ok: true });
+  f.game.message(2, { t: "loaded", ok: true });
+  await f.advance(60_000 * 0 + 1200 + 30_000);
+  await f.flush();
+}
+
+test("the next song is buffered during the break and starts without a loading wait", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  assert.equal(f.game.phase, "break");
+  const next = f.last(1).round.next;
+  assert.ok(next && next.media.length && next.key);
+  f.game.message(1, { t: "preloaded", key: next.key, ok: true });
+  f.game.message(2, { t: "preloaded", key: next.key, ok: false });
+  await f.advance(12_000);
+  assert.equal(f.game.phase, "loading");
+  const r = f.last(1).round;
+  assert.deepEqual([r.media, r.offset], [next.media, next.offset]);
+  assert.equal(r.next, null);
+});
+
+test("if the buffered next song won't play for anyone, another one is picked during the break", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  const first = f.last(1).round.next;
+  f.game.message(1, { t: "preloaded", key: first.key, ok: false });
+  f.game.message(2, { t: "preloaded", key: first.key, ok: false });
+  await f.flush();
+  const second = f.last(1).round.next;
+  assert.notEqual(second.key, first.key);
+  assert.notDeepEqual(second.media, first.media);
+});
+
+test("battle royale: a missed song costs a life, and nobody loses one if everyone missed", async () => {
+  const f = await twoPlayers({ mode: "royale", lives: 2 });
+  const round = async (guessers) => {
+    f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+    await f.advance(1200);
+    for (const c of guessers) f.game.message(c, { t: "guess", id: f.game.round.song.id, name: "x" });
+    await f.advance(31_000);
+    await f.flush();
+  };
+  assert.equal(f.game.players.get("a").lives, 2);
+  await round([]);                       // both miss: no change
+  assert.equal(f.game.players.get("a").lives, 2);
+  assert.equal(f.game.players.get("b").lives, 2);
+  await f.advance(12_000); await f.flush();
+  await round([2]);                      // Ann misses
+  assert.equal(f.game.players.get("a").lives, 1);
+  assert.equal(f.game.players.get("b").lives, 2);
+  await f.advance(12_000); await f.flush();
+  await round([2]);                      // Ann misses again: out
+  assert.equal(f.game.phase, "over");
+  assert.equal(f.game.players.get("a").alive, false);
+  assert.equal(f.game.players.get("b").place, 1);
 });
