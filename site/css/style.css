@@ -131,6 +131,11 @@ dialog::backdrop { background: #0005; }
 .chat-log .sys { color: var(--dim); }
 .chat-log .correct { color: var(--ok); }
 .chat-log .wrong { color: var(--bad); }
+.pstatus { font-size: 11px; }
+.pstatus.on { color: var(--ok); }
+.pstatus.off { color: var(--bad); }
+.chat-log .away { color: var(--warn); }
+.chat-log .back { color: var(--ok); }
 .chat-log .elim { color: var(--warn); }
 .chat form input { flex: 1; }
 

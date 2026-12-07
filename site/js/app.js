@@ -332,11 +332,13 @@ function renderPlayers() {
     bubbleOf(p),
     h("div", { class: "avatar", "aria-hidden": "true" }, (p.name[0] || "?").toUpperCase()),
     h("div", { class: "pname" }, p.name, p.id === state.hostId ? " 👑" : ""),
+    !p.connected ? h("div", { class: "pstatus off" }, "○ disconnected")
+      : lobby ? h("div", { class: "pstatus on" }, "● in lobby") : null,
     lobby ? null : h("div", { class: "pscore" },
       state.settings.mode !== "ladder" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
       p.alive ? fmt(p.total) : `#${p.place ?? "?"}`),
     p.skip && state.phase === "round" ? h("div", { class: "muted small" }, "skip") : null)),
-  spectators.length ? h("p", { class: "muted small" }, `Watching: ${spectators.map((p) => p.name).join(", ")}`) : "");
+  spectators.length ? h("p", { class: "muted small" }, `Watching: ${spectators.map((p) => p.connected ? p.name : `${p.name} (disconnected)`).join(", ")}`) : "");
 }
 
 // ------------------------------------------------------------------ media --

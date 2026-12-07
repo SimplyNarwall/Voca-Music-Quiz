@@ -63,6 +63,7 @@ const LOAD_TIMEOUT_MS = 10_000;     // don't wait longer than this for slow play
 const MAX_SWAPS = 3;                // if nobody can play a clip, try this many other songs
 const HOST_GRACE_MS = 15_000;
 const LOBBY_GHOST_MS = 30_000;
+const DISCONNECT_NOTICE_MS = 3_000;   // wait this long before saying someone disconnected
 const EMPTY_CLOSE_MS = 60_000;
 const DOUBLE_ELIMINATION_AT = 6;
 const CHAT_KEEP = 80;
@@ -106,9 +107,14 @@ export class RoomGame {
     if ([...this.conns.values()].includes(pid)) return;
     p.connected = false;
     p.leftAt = this.io.now();
+    // Announce it after a moment, so a quick page reload doesn't flood the chat.
+    this.timer(`dc:${pid}`, DISCONNECT_NOTICE_MS, () => {
+      if (!p.connected && this.players.has(pid)) { p.dcAnnounced = true; this.system(`${p.name} disconnected`, "away"); }
+    });
     if (this.phase === "lobby") {
       this.timer(`ghost:${pid}`, LOBBY_GHOST_MS, () => {
         if (!p.connected && this.phase === "lobby") {
+          this.system(`${p.name} left`, "away");
           this.players.delete(pid);
           if (this.hostId === pid) this.pickHost();
           this.broadcast();
@@ -166,10 +172,13 @@ export class RoomGame {
         correctCount: 0, outRound: null, ready: false,
       };
       this.players.set(pid, p);
-      if (midGame) this.system(`${name} joined as a spectator`);
+      this.system(midGame ? `${name} joined as a spectator` : `${name} joined`, "back");
     } else {
       p.name = name;
+      if (p.dcAnnounced) this.system(`${name} reconnected`, "back");
     }
+    p.dcAnnounced = false;
+    this.clearTimer(`dc:${pid}`);
     const wasPaused = this.phase === "paused";
     p.connected = true;
     p.leftAt = null;

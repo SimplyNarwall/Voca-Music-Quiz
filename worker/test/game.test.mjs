@@ -276,3 +276,22 @@ test("each wrong guess makes the right answer worth less, never below 0", async 
   f.game.message(2, { t: "guess", id, name: "x" });
   assert.equal(f.game.players.get("b").r.points, 0);
 });
+
+test("joins, disconnects and reconnects show up in the chat", async () => {
+  const f = fakeRoom();
+  f.game.connect(1); f.game.connect(2);
+  f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
+  f.game.message(2, { t: "join", playerId: "b", name: "Bo" });
+  f.game.disconnect(2);
+  assert.equal(f.last(1).players.find((p) => p.id === "b").connected, false);
+  await f.advance(3_000);
+  f.game.connect(3);
+  f.game.message(3, { t: "join", playerId: "b", name: "Bo" });
+  const texts = f.game.chat.map((c) => c.text);
+  assert.deepEqual(texts, ["Ann joined", "Bo joined", "Bo disconnected", "Bo reconnected"]);
+  f.game.disconnect(3);
+  f.game.connect(4);
+  f.game.message(4, { t: "join", playerId: "b", name: "Bo" });   // a quick reload says nothing
+  await f.advance(5_000);
+  assert.equal(f.game.chat.length, 4);
+});
