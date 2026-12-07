@@ -1,0 +1,28 @@
+# One Worker serves both the site (../site) and the game API (/api/...).
+# The site ends up at https://voca-quiz.<your-account-subdomain>.workers.dev, nothing tied to GitHub.
+name = "voca-quiz"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "../site"
+
+[vars]
+# Extra origins allowed to open room sockets, comma-separated (the site's own origin is always allowed).
+ALLOWED_ORIGIN = "http://localhost:8787"
+
+# ADMIN_TOKEN is a secret, not a var: npx wrangler secret put ADMIN_TOKEN
+
+[[d1_databases]]
+binding = "DB"
+database_name = "voca-quiz"
+database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+
+# One Durable Object per room code (SQLite-backed, which the free plan requires)
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

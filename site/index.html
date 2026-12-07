@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voca Music Quiz</title>
+  <meta name="description" content="Hear a Vocaloid clip, name the song, beat your friends.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-view="landing">
+  <header class="topbar">
+    <a class="logo" href="./">Voca <span>Music Quiz</span></a>
+    <div class="topbar-right">
+      <label class="vol" title="Volume">🔊 <input type="range" id="volume" min="0" max="100" value="60" aria-label="Volume"></label>
+      <button class="icon-btn" aria-label="How to play" onclick="document.getElementById('help').showModal()">?</button>
+    </div>
+  </header>
+
+  <main id="app"><p class="muted center">Loading…</p></main>
+
+  <footer class="footer">
+    Song data from <a href="https://vocadb.net" target="_blank" rel="noopener">VocaDB</a> (CC BY 4.0).
+    Clips play from NicoNico and YouTube and belong to their creators.
+  </footer>
+
+  <dialog id="help">
+    <h2>How to play</h2>
+    <ul>
+      <li>Everyone hears the same clip at the same time. Pick the song from the list: you can search by title in any language or by producer.</li>
+      <li>The video is hidden at first. Partway through it appears blurred and sharpens as time runs out, and the release date appears as a hint.</li>
+      <li>Answering sooner scores more. The release date hint takes some points off once it appears, and so does each player who got it before you.</li>
+      <li><b>Points ladder:</b> the highest total after the set number of songs wins.</li>
+      <li><b>Battle royale:</b> every few songs, the lowest scorer since the last elimination loses a life. Last one standing wins.</li>
+      <li>A wrong guess shows up for everyone and locks you out for a second. Everyone still guessing can vote to skip.</li>
+    </ul>
+    <form method="dialog"><button class="btn primary">Got it</button></form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
