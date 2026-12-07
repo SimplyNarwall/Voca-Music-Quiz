@@ -103,7 +103,8 @@ async function uploadBank(request, env) {
       o: s.original && s.original !== s.title ? s.original : undefined,   // the original (usually Japanese) title
       m: s.mainTitle === "orig" && s.original && s.original !== s.title ? 1 : undefined,   // 1 = show the original title first
       a: (s.names || []).filter((x) => x !== s.title && x !== s.romaji && x !== s.original).slice(0, 30), ar: s.producers?.join(", ") || s.artist || "",
-      v: s.vocalists || [], p: s.score || 0, y: year };
+      v: s.vocalists || [], p: s.score || 0, y: year,
+      pa: s.producerAliases?.length ? s.producerAliases : undefined, va: s.vocalistAliases?.length ? s.vocalistAliases : undefined };
     // Keep a song in the random sample once it's there, even if a later ranked upload doesn't say so.
     stmts.push(env.DB.prepare(
       `INSERT INTO bank (song_id, rank, sample, year, score, vocalists, entry, data, banked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

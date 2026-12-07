@@ -63,12 +63,23 @@ export function song(item, rank = null, sample = false) {
     }
     return out;
   };
+  // Other names of the song's producers and singers (ハチ for Hachi, 初音ミク for Hatsune Miku), for the search.
+  const aliases = (category) => {
+    const out = new Set();
+    for (const a of item.artists || []) {
+      if (!(a.categories || "").includes(category) || a.isSupport) continue;
+      const main = a.artist?.name || a.name;
+      for (const x of String(a.artist?.additionalNames || "").split(/,\s*/)) if (x && x !== main) out.add(x.trim());
+    }
+    return [...out].slice(0, 12);
+  };
   return {
     id: item.id, rank, sample,
     title: item.name || item.defaultName, original: item.defaultName,
     romaji: names.find((n) => n.language === "Romaji" && n.value)?.value || null,
     names: [...new Set(names.map((n) => n.value).filter(Boolean))].sort(),
     artist: item.artistString, producers: who("Producer"), vocalists: who("Vocalist"),
+    producerAliases: aliases("Producer"), vocalistAliases: aliases("Vocalist"),
     published: (item.publishDate || "").slice(0, 10) || null,
     lengthSeconds: item.lengthSeconds || 0, score: item.ratingScore || 0,
     // VocaDB's rating score = 3 per favorite + 2 per like, so likes can be worked out from the two.

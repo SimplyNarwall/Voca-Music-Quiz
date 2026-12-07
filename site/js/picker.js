@@ -60,8 +60,8 @@ export function buildIndex(list) {
   return list.map((e) => {
     const main = [e.n, e.r].filter(Boolean);
     const producers = String(e.ar || "").split(/,\s*/).filter(Boolean);
-    const singers = (e.v || []).filter(Boolean);
-    const names = [...main, ...(e.a || []), ...producers, ...singers];
+    const singers = [...(e.v || []), ...(e.va || [])].filter(Boolean);
+    const names = [...main, ...(e.a || []), ...producers, ...(e.pa || []), ...singers];
     return { ...e, names, mainCount: main.length, singerFrom: names.length - singers.length, norms: names.map((n) => normalize(n)) };
   });
 }

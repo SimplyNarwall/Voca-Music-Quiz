@@ -676,9 +676,10 @@ function makePicker() {
     list.replaceChildren(...(hits.length ? hits.map((hit, k) => {
       const e = hit.entry, t = shownTitles(e);
       const other = hit.matched && ![t.first, t.second, ...String(e.ar || "").split(/,\s*/), ...(e.v || [])].includes(hit.matched) ? hit.matched : null;
+      const otherLabel = e.pa?.includes(other) ? "producer also known as " : e.va?.includes(other) ? "singer also known as " : "also called ";
       return h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (ev) => { ev.preventDefault(); pick(hit); } },
         h("span", { class: "s-title" }, ...marked(t.first), t.second ? h("span", { class: "s-ja" }, " ", ...marked(t.second)) : null),
-        other ? h("span", { class: "s-meta" }, "also called ", ...marked(other)) : null,
+        other ? h("span", { class: "s-meta" }, otherLabel, ...marked(other)) : null,
         h("span", { class: "s-meta" }, ...marked(e.ar || ""), e.v?.length ? " · feat. " : "", ...marked(singersText(e.v))));
     }) : [h("li", { class: "empty" }, empty)]));
     list.hidden = false;
