@@ -12,6 +12,7 @@ const WS_BASE = API.startsWith("http") ? API.replace(/^http/, "ws") : `${locatio
 const POOLS = [["easy", "Easy (top 100)"], ["medium", "Medium (top 500)"], ["hard", "Hard (top 1500)"], ["random", "Random"]];
 const HINT_LABEL = { released: "Released" };
 const BLUR_START = 28, BLUR_END = 3;   // px of blur at the start and end of a song
+const HIDDEN_FILTER = "blur(60px) brightness(0.04)";   // "hidden" video: still playing, but nothing to see
 
 const $ = (sel) => document.querySelector(sel);
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
@@ -55,6 +56,7 @@ let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
 let soundCheckAt = 0;         // when to check that the clip is really playing
+let soundRetried = false;     // one quiet retry per song before showing the sound button
 
 // Play from where the room is now (for a late start, a blocked tab, or coming back to this tab).
 function catchUp() {
@@ -243,9 +245,10 @@ function buildRoomShell() {
             h("div", { class: "media", id: "media" }),
             h("div", { class: "veil", id: "veil" }),
             h("button", { class: "btn primary sound-btn", id: "sound-btn", hidden: true,
-              onclick: (e) => { e.currentTarget.hidden = true; catchUp(); } },
+              onclick: (e) => { e.currentTarget.hidden = true; soundRetried = true; catchUp(); } },
               "🔇 No sound? Click to play"),
             h("div", { class: "countdown", id: "countdown" }),
+            h("div", { class: "stage-note", id: "stage-note" }),
             h("div", { class: "timebar" }, h("i", { id: "timebar" }))),
           h("div", { id: "hints", class: "hints" }),
           h("div", { id: "guess-area" }),
@@ -386,6 +389,8 @@ function syncMedia() {
     const sameClip = mediaKey?.startsWith(`${r.number}:${clipKey(r.media, r.offset)}:`);
     mediaKey = key;
     playing = false;
+    soundRetried = false;
+    $("#sound-btn").hidden = true;
     // Try the agreed upload first; if it won't play here, fall back to the others rather than stay silent.
     const list = forced ? [forced, ...r.media.filter((m) => m !== forced)] : r.media;
     let ready;
@@ -736,7 +741,10 @@ function tick() {
   if (state.phase === "loading") {
     const ready = state.players.filter((p) => p.loaded).length;
     const left = r.loadUntil ? Math.max(0, Math.ceil((r.loadUntil - now) / 1000)) : null;
-    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready${left !== null ? ` (starting in ${left}s at most)` : ""}`);
+    // Not covered by the veil: a player that's drawn over may refuse to start, even muted.
+    veil.hidden = true;
+    media.style.filter = HIDDEN_FILTER;
+    $("#stage-note").textContent = `Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready${left !== null ? ` (starting in ${left}s at most)` : ""}`;
     cd.textContent = "";
     bar.style.width = "100%";
   } else if (state.phase === "round") {
@@ -747,18 +755,24 @@ function tick() {
       if (now - r.startedAt > 1500) catchUp();   // loaded late: jump to where everyone else is
       else { playing = true; soundCheckAt = now + 2500; player.play(volume()); }
     }
-    // If the browser blocked the sound (common in a tab you haven't clicked in), offer a button: a click lets it play.
+    // If the browser blocked the sound (common in a tab you haven't clicked in), retry once quietly, then offer a
+    // button. The button stays until it's clicked, so it doesn't flicker while the player reports in.
+    const soundBtn = $("#sound-btn");
     const blocked = playing && mediaOk && now >= soundCheckAt && now < r.endsAt && !player.isPlaying();
-    if (blocked && $("#sound-btn").hidden) catchUp();   // one quiet retry first
-    $("#sound-btn").hidden = !blocked;
+    if (blocked && !soundRetried) { soundRetried = true; catchUp(); }
+    else if (blocked) soundBtn.hidden = false;
+    if (now >= r.endsAt) soundBtn.hidden = true;
     // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.
     const blurAt = 1 - (s.blurFrom ?? 50) / 100;          // as a share of time left
     const videoShown = s.blur && frac <= blurAt;
+    // While hidden, the video is blurred and darkened to nothing rather than covered: NicoNico and YouTube players
+    // won't play sound while something is drawn over them (Ethan's test, Dec 7), but they do while filtered.
+    const note = $("#stage-note");
     if (!mediaOk) showVeil("This clip won't play here. Use the hints!");
-    else if (now < r.startedAt) showVeil("Get ready…");
-    else if (!videoShown) showVeil("🎵 Listen…");
     else veil.hidden = true;
-    media.style.filter = videoShown ? `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)` : "";
+    note.textContent = !mediaOk || videoShown ? "" : now < r.startedAt ? "Get ready…" : "🎵 Listen…";
+    media.style.filter = videoShown ? `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)`
+      : HIDDEN_FILTER;
     cd.textContent = now < r.startedAt ? "" : Math.ceil(left / 1000);
     bar.style.width = `${frac * 100}%`;
     const pts = $("#points-now");
@@ -773,6 +787,7 @@ function tick() {
     if (lock) lock.hidden = !(me() && now < me().lockedUntil);
   } else {
     if (mediaOk) veil.hidden = true; else showVeil("");
+    $("#stage-note").textContent = "";
     media.style.filter = "";
     cd.textContent = "";
     bar.style.width = "0";
