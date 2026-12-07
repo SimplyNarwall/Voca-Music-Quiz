@@ -103,15 +103,15 @@ export function explainYoutubeError(status, body = "") {
   try { const e = JSON.parse(body).error; message = e?.message || ""; reason = e?.errors?.[0]?.reason || e?.details?.[0]?.reason || ""; } catch { /* not JSON */ }
   const text = `${reason} ${message}`;
   if (/API_KEY_INVALID|keyInvalid|API key not valid/i.test(text)) return "Google says the key isn't valid. Copy it again from APIs & Services > Credentials (the whole thing, no spaces).";
-  if (/Permission denied on the service/i.test(text) && !/SERVICE_DISABLED|accessNotConfigured/i.test(text))
-    return "Google didn't get a usable key (it answers this way when the key is missing or garbled). Paste the key again: it starts with \"AIza\" and is 39 characters long.";
   if (/quota/i.test(text)) return "Today's free YouTube allowance is used up. It resets at midnight Pacific time; try again tomorrow.";
   if (/SERVICE_DISABLED|accessNotConfigured|has not been used|is disabled|Permission denied on the service|API_KEY_SERVICE_BLOCKED|blocked/i.test(text) || status === 403)
-    return "Google refused the key for YouTube. Check two things in console.cloud.google.com:\n" +
+    return "Google refused the key for YouTube. Check these in console.cloud.google.com:\n" +
       "  1. The project picker at the top shows the SAME project the key was made in, and under APIs & Services > Enabled APIs,\n" +
       "     \"YouTube Data API v3\" is listed. If not, search for it and click Enable (it can take a few minutes to start working).\n" +
       "  2. Under APIs & Services > Credentials, click the key: \"API restrictions\" should be \"Don't restrict key\",\n" +
-      "     or include YouTube Data API v3. \"Application restrictions\" should be None.";
+      "     or include YouTube Data API v3. \"Application restrictions\" should be None.\n" +
+      "  3. If the key was made with \"Authenticate API calls through a service account\" ticked, YouTube won't accept it.\n" +
+      "     Make a new plain key: Create credentials > API key, leave that box unticked, and paste the new key here.";
   return `YouTube answered HTTP ${status}: ${message || body.slice(0, 200)}`;
 }
 
