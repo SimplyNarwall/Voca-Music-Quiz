@@ -1,0 +1,544 @@
+// Voca Music Quiz: the page. All game rules run on the room server (worker/src/game.js);
+// this file shows the state it sends, plays the clip, and passes on what the player does.
+// Structure ported from Mangadle's royale.js.
+
+import CONFIG from "./config.js";
+import { buildIndex, search } from "./picker.js";
+import { ClipPlayer } from "./player.js";
+
+const params = new URLSearchParams(location.search);
+const API = (params.get("api") || CONFIG.apiBase || "").replace(/\/$/, "") + "/api";
+const WS_BASE = API.startsWith("http") ? API.replace(/^http/, "ws") : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}`;
+const POOLS = [["easy", "Easy (top 100)"], ["medium", "Medium (top 500)"], ["hard", "Hard (top 1500)"], ["random", "Random"]];
+const HINT_LABEL = { released: "Released" };
+const BLUR_START = 28, BLUR_END = 3;   // px of blur at the start and end of a song
+
+const $ = (sel) => document.querySelector(sel);
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+// Each tab is its own player (two tabs = two players for testing); a reload keeps your seat.
+function myId() {
+  let id = sessionStorage.getItem("vmq:player");
+  if (!id) {
+    id = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+    sessionStorage.setItem("vmq:player", id);
+  }
+  return id;
+}
+const savedName = () => localStorage.getItem("vmq:name") || "";
+
+// ------------------------------------------------------------------ state --
+let ws = null;
+let code = (params.get("room") || "").toUpperCase();
+let state = null;
+let clockOffset = 0;
+let index = [];
+let songList = [];
+let lobbyBuilt = false;
+let leaving = false;
+let retries = 0;
+let guessKey = null;          // rebuild the guess box when this changes
+let mediaKey = null;          // the clip we've loaded (round, uploads, start)
+let mediaOk = false;
+let playing = false;
+let player = null;
+
+const serverNow = () => Date.now() + clockOffset;
+const me = () => state?.players.find((p) => p.id === myId());
+const isHost = () => state && state.hostId === myId();
+const volume = () => Number($("#volume").value) / 100;
+
+try { const v = localStorage.getItem("vmq:volume"); if (v !== null) $("#volume").value = v; } catch { /* storage off */ }
+$("#volume").addEventListener("input", () => {
+  try { localStorage.setItem("vmq:volume", $("#volume").value); } catch { /* storage off */ }
+  player?.setVolume(volume());
+});
+
+async function loadSongs() {
+  try {
+    const res = await fetch(`${API}/songs`);
+    songList = res.ok ? await res.json() : [];
+  } catch { songList = []; }
+  index = buildIndex(songList);
+}
+
+// ---------------------------------------------------------------- landing --
+function showLanding(message = "") {
+  leaving = true;
+  if (ws) { try { ws.close(); } catch { /* closed */ } ws = null; }
+  player?.stop();
+  state = null; lobbyBuilt = false; guessKey = null; mediaKey = null;
+  document.body.dataset.view = "landing";
+  const name = h("input", { type: "text", id: "name-input", maxlength: 20, placeholder: "Your name", value: savedName(), autocomplete: "off" });
+  const codeInput = h("input", { type: "text", maxlength: 4, placeholder: "Room code", value: code, autocomplete: "off", class: "code-input" });
+  const status = h("p", { class: "muted small", role: "status" }, message);
+  const say = (text, error = false) => { status.textContent = text; status.className = error ? "form-error" : "muted small"; };
+  const needName = () => {
+    const n = name.value.trim();
+    if (!n) { say("Pick a name first!", true); name.focus(); return null; }
+    localStorage.setItem("vmq:name", n);
+    return n;
+  };
+  const create = async () => {
+    if (!needName()) return;
+    say("Making a room…");
+    try {
+      const out = await (await fetch(`${API}/room`, { method: "POST" })).json();
+      if (!out.code) throw new Error(out.error || "no code");
+      enterRoom(out.code);
+    } catch (e) { say(`Couldn't make a room (${e.message}). Try again in a moment.`, true); }
+  };
+  const join = async () => {
+    if (!needName()) return;
+    const c = codeInput.value.trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(c)) { say("Room codes are 4 letters.", true); return; }
+    say("Looking for the room…");
+    try {
+      const info = await (await fetch(`${API}/room/${c}/info`)).json();
+      if (!info.active) { say(`There's no room called ${c} right now.`, true); return; }
+      enterRoom(c);
+    } catch { say("Couldn't reach the server. Try again in a moment.", true); }
+  };
+  $("#app").replaceChildren(h("section", { class: "panel landing" },
+    h("h1", {}, "Name that ", h("span", {}, "Vocaloid"), " song"),
+    h("p", { class: "muted" }, "Everyone hears the same clip. Pick the song from the list before your friends do. Play a points ladder or a battle royale."),
+    h("label", { class: "field-label", for: "name-input" }, "Your name"), name,
+    h("div", { class: "landing-actions" },
+      h("button", { class: "btn primary", onclick: create }, "Create a room"),
+      h("span", { class: "muted" }, "or"),
+      h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); join(); } }, codeInput, h("button", { class: "btn" }, "Join"))),
+    status));
+  (code && savedName() ? codeInput : name).focus();
+}
+
+function enterRoom(c) {
+  code = c.toUpperCase();
+  const extra = `${params.has("api") ? `&api=${encodeURIComponent(params.get("api"))}` : ""}${params.has("debug") ? "&debug" : ""}`;
+  history.replaceState(null, "", `?room=${code}${extra}`);
+  leaving = false;
+  retries = 0;
+  buildRoomShell();
+  connect();
+}
+
+// ------------------------------------------------------------- connection --
+function connect() {
+  setConn("Connecting…");
+  ws = new WebSocket(`${WS_BASE}/room/${code}`);
+  ws.addEventListener("open", () => {
+    retries = 0;
+    setConn("");
+    ws.send(JSON.stringify({ t: "join", playerId: myId(), name: savedName() || "Player" }));
+  });
+  ws.addEventListener("message", (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.t === "state") { clockOffset = msg.now - Date.now(); state = msg; render(); }
+    else if (msg.t === "chat") addChat(msg.entry);
+    else if (msg.t === "welcome") { $("#chat-log").replaceChildren(); msg.chat.forEach(addChat); }
+    else if (msg.t === "error") toast(msg.error === "room is full" ? "That room is full." : msg.error);
+    else if (msg.t === "closed") showLanding("The room closed because everyone left.");
+  });
+  ws.addEventListener("close", () => {
+    if (leaving) return;
+    if (retries >= 8) { showLanding("Lost connection to the room."); return; }
+    const wait = Math.min(8000, 500 * 2 ** retries++);
+    setConn("Reconnecting…");
+    setTimeout(() => { if (!leaving) connect(); }, wait);
+  });
+}
+
+const send = (msg) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); };
+function setConn(text) { const el = $("#conn"); if (el) { el.textContent = text; el.hidden = !text; } }
+function toast(text) {
+  const el = h("div", { class: "toast" }, text);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+// ------------------------------------------------------------------ shell --
+function buildRoomShell() {
+  document.body.dataset.view = "room";
+  const chatInput = h("input", { type: "text", maxlength: 200, placeholder: "Chat", autocomplete: "off" });
+  $("#app").replaceChildren(
+    h("div", { class: "conn", id: "conn", hidden: true }),
+    h("div", { class: "room" },
+      h("section", { class: "main" },
+        h("div", { id: "roombar", class: "roombar" }),
+        h("div", { id: "lobby" }),
+        h("div", { id: "game", hidden: true },
+          h("div", { class: "stage" },
+            h("div", { class: "media", id: "media" }),
+            h("div", { class: "veil", id: "veil" }),
+            h("div", { class: "countdown", id: "countdown" }),
+            h("div", { class: "timebar" }, h("i", { id: "timebar" }))),
+          h("div", { id: "hints", class: "hints" }),
+          h("div", { id: "guess-area" }),
+          h("div", { id: "answer" })),
+        h("div", { id: "players", class: "players" })),
+      h("aside", { class: "panel chat" },
+        h("ul", { id: "chat-log", class: "chat-log" }),
+        h("form", { class: "row", onsubmit: (e) => {
+          e.preventDefault();
+          const text = chatInput.value.trim();
+          if (text) send({ t: "chat", text });
+          chatInput.value = "";
+        } }, chatInput, h("button", { class: "btn" }, "Send")))));
+  player = new ClipPlayer($("#media"));
+}
+
+function addChat(entry) {
+  const log = $("#chat-log");
+  if (!log) return;
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.append(entry.kind === "chat"
+    ? h("li", {}, h("b", {}, entry.from), ": ", entry.text)
+    : h("li", { class: `sys ${entry.kind}` }, entry.text));
+  while (log.children.length > 120) log.firstChild.remove();
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+// ----------------------------------------------------------------- render --
+function render() {
+  if (!state || !$("#roombar")) return;
+  document.body.dataset.phase = state.phase;
+  renderRoombar();
+  renderPlayers();
+  syncMedia();
+  if (state.phase === "lobby") { $("#game").hidden = true; $("#lobby").hidden = false; renderLobby(); return; }
+  lobbyBuilt = false;
+  $("#lobby").hidden = true;
+  $("#game").hidden = false;
+  renderHints();
+  renderGuessBox();
+  renderAnswer();
+  tick();
+}
+
+function renderRoombar() {
+  const s = state.settings, r = state.round;
+  const link = `${location.origin}${location.pathname}?room=${state.code}`;
+  const mode = s.mode === "ladder" ? `Points ladder · ${s.rounds} songs` : `Battle royale · ${s.lives} ${s.lives === 1 ? "life" : "lives"}`;
+  const inSong = state.phase === "round" || state.phase === "loading";
+  const elimIn = state.roundsUntilElimination - (inSong ? 1 : 0);
+  const where = !r || state.phase === "lobby" ? "Lobby"
+    : state.phase === "over" ? "Game over"
+      : s.mode === "ladder" ? `Song ${r.number} of ${s.rounds}`
+        : `Song ${r.number} · ${elimIn <= 0 ? "elimination after this song" : `elimination in ${elimIn}`}`;
+  $("#roombar").replaceChildren(
+    h("div", {}, h("span", { class: "muted small" }, "Room "), h("b", { class: "room-code" }, state.code)),
+    h("div", { class: "muted small" }, mode, " · ", where),
+    state.phase === "round" ? h("div", { class: "worth" }, h("b", { id: "points-now" }, ""), h("span", { class: "muted small" }, " pts now")) : h("span"),
+    h("button", { class: "btn small", onclick: async () => {
+      try { await navigator.clipboard.writeText(link); toast("Invite link copied"); } catch { toast(link); }
+    } }, "Copy invite link"));
+}
+
+// The players row, AMQ-style: a card per player with an answer bubble above it.
+function renderPlayers() {
+  const showAnswer = ["break", "over"].includes(state.phase);
+  const lobby = state.phase === "lobby";
+  const list = state.players.filter((p) => p.role === "player")
+    .sort((a, b) => lobby ? 0 : (b.alive - a.alive) || (b.total - a.total) || (a.place || 99) - (b.place || 99));
+  const spectators = state.players.filter((p) => p.role === "spectator");
+  const bubbleOf = (p) => {
+    if (showAnswer) return h("div", { class: `bubble ${p.correct || p.fun ? "ok" : p.last ? "bad" : "none"}` }, p.correct ? `✓ +${fmt(p.points)}` : p.last || "no answer");
+    if (state.phase === "round" && p.correct) return h("div", { class: "bubble ok" }, "✓");
+    if (state.phase === "round" && p.wrong.length) return h("div", { class: "bubble bad" }, `✗ ${p.wrong.at(-1)}`);
+    if (state.phase === "loading") return h("div", { class: `bubble ${p.loaded ? "ok" : "none"}` }, p.loaded ? "ready" : "loading…");
+    return null;
+  };
+  $("#players").replaceChildren(...list.map((p) => h("div", { class: `pcard ${p.alive ? "" : "out"} ${p.id === myId() ? "me" : ""} ${p.connected ? "" : "away"}` },
+    bubbleOf(p),
+    h("div", { class: "avatar", "aria-hidden": "true" }, (p.name[0] || "?").toUpperCase()),
+    h("div", { class: "pname" }, p.name, p.id === state.hostId ? " 👑" : ""),
+    lobby ? null : h("div", { class: "pscore" },
+      state.settings.mode === "royale" && p.alive ? h("span", { class: "lives" }, "♥".repeat(Math.max(0, p.lives)), " ") : null,
+      p.alive ? fmt(p.total) : `#${p.place ?? "?"}`),
+    p.skip && state.phase === "round" ? h("div", { class: "muted small" }, "skip") : null)),
+  spectators.length ? h("p", { class: "muted small" }, `Watching: ${spectators.map((p) => p.name).join(", ")}`) : "");
+}
+
+// ------------------------------------------------------------------ media --
+// loading: buffer the clip (muted, paused) and tell the server; round: play at startedAt (in tick);
+// break/over: keep playing, unblurred; lobby: stop.
+function syncMedia() {
+  const r = state.round;
+  if (!r || state.phase === "lobby") { if (mediaKey) { player.stop(); mediaKey = null; playing = false; } return; }
+  const key = `${r.number}:${r.media.map((m) => m.id).join(",")}:${r.offset}`;
+  if (state.phase === "loading" && key !== mediaKey) {
+    mediaKey = key;
+    mediaOk = false;
+    playing = false;
+    player.comments = state.settings.comments !== "off";
+    player.load(r.media, r.offset).then((ok) => {
+      if (key !== mediaKey) return;
+      mediaOk = ok;
+      send({ t: "loaded", ok });
+    });
+  }
+  if (state.phase === "paused" && mediaKey) { player.stop(); playing = false; mediaKey = null; }
+}
+
+// ------------------------------------------------------------------ lobby --
+const NUM_FIELDS = [
+  ["roundSeconds", "Snippet length (seconds)"],
+  ["blurFrom", "Blurred video appears at (% of the snippet)"],
+  ["startMin", "Clip starts from (% into the song)"],
+  ["startMax", "Clip starts by (% into the song)"],
+  ["rounds", "Songs (ladder)", "ladder"],
+  ["lives", "Lives (royale)", "royale"],
+  ["roundsPerElimination", "Songs per elimination (royale)", "royale"],
+  ["maxPoints", "Points at the start"],
+  ["minPoints", "Points at the end"],
+  ["hintStep", "Points lost once the release date shows"],
+  ["orderStep", "Points lost per earlier correct guess"],
+  ["breakSeconds", "Break between songs (seconds)"],
+  ["guessLimit", "Guesses per song (0 = unlimited)"],
+  ["lockoutSeconds", "Wait after a wrong guess (seconds)"],
+  ["maxPlayers", "Max players"],
+];
+const FILTER_FIELDS = [
+  ["yearFrom", "Released from (year, 0 = any)"],
+  ["yearTo", "Released until (year, 0 = any)"],
+  ["minScore", "VocaDB rating at least (0 = any)"],
+  ["maxScore", "VocaDB rating at most (0 = any)"],
+];
+
+// The most common singers in the bank, by voicebank family ("Hatsune Miku V4X" counts as Hatsune Miku).
+function topVocalists() {
+  const count = new Map();
+  for (const e of songList) {
+    for (const v of new Set((e.v || []).map((x) => x.replace(/\s+(V\d.*|NT|AI|SV|English|Append.*|\(.*\))$/i, "").trim()))) {
+      count.set(v, (count.get(v) || 0) + 1);
+    }
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([name]) => name);
+}
+
+function renderLobby() {
+  const s = state.settings;
+  const host = isHost();
+  if (!lobbyBuilt) {
+    const num = (key, label, extra = {}) => h("label", { class: "setting" }, h("span", {}, label),
+      h("input", { type: "number", "data-key": key, ...extra, onchange: () => isHost() && sendSettings() }));
+    const select = (key, label, options) => h("label", { class: "setting" }, h("span", {}, label),
+      h("select", { "data-key": key, onchange: () => isHost() && sendSettings() },
+        options.map(([v, t]) => h("option", { value: v }, t))));
+    const check = (key, label) => h("label", { class: "check" },
+      h("input", { type: "checkbox", "data-key": key, onchange: () => isHost() && sendSettings() }), ` ${label}`);
+    $("#lobby").replaceChildren(h("section", { class: "panel lobby" },
+      h("h2", { id: "lobby-title" }),
+      h("div", { class: "settings-grid" },
+        select("mode", "Mode", [["royale", "Battle royale"], ["ladder", "Points ladder"]]),
+        select("source", "Play clips from", [["nico", "NicoNico first, YouTube backup"], ["yt", "YouTube first, NicoNico backup"]]),
+        check("blur", "Show the video blurred partway through, sharpening to the end"),
+        select("comments", "NicoNico comments", [["on", "On whenever the video shows"], ["off", "Off"]])),
+      h("h3", { class: "section-label" }, "Song pools (chance of each, %)"),
+      h("div", { class: "settings-grid" }, POOLS.map(([k, label]) => num(`odds.${k}`, label, { min: 0, max: 100 }))),
+      h("h3", { class: "section-label" }, "Song filters"),
+      h("div", { class: "settings-grid" }, FILTER_FIELDS.map(([k, label]) => num(`filters.${k}`, label, { min: 0 }))),
+      h("div", { class: "vocalists", id: "vocalists" }),
+      h("h3", { class: "section-label" }, "Clip and scoring"),
+      h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
+        const el = num(k, label);
+        if (only) el.dataset.only = only;
+        return el;
+      })),
+      h("p", { class: "muted small", id: "bank-note" }),
+      h("div", { class: "row", id: "lobby-actions" })));
+    lobbyBuilt = true;
+  }
+  $("#lobby-title").textContent = host ? "Room settings" : "Room settings (the host picks these)";
+  for (const input of document.querySelectorAll("#lobby [data-key]")) {
+    if (document.activeElement === input) continue;
+    const [a, b] = input.dataset.key.split(".");
+    const v = b ? s[a][b] : s[a];
+    if (input.type === "checkbox") input.checked = !!v; else input.value = v ?? 0;
+    input.disabled = !host;
+  }
+  for (const el of document.querySelectorAll("#lobby [data-only]")) el.hidden = el.dataset.only !== s.mode;
+  const picked = new Set(s.filters.vocalists || []);
+  $("#vocalists").replaceChildren(
+    h("span", { class: "muted small" }, picked.size ? "Only songs sung by: " : "Singers (none picked = any): "),
+    ...[...new Set([...picked, ...topVocalists()])].map((v) => h("button", {
+      class: `chip ${picked.has(v) ? "on" : ""}`, disabled: !host,
+      onclick: () => {
+        const next = new Set(picked);
+        if (next.has(v)) next.delete(v); else next.add(v);
+        send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
+      } }, v)));
+  $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run scripts/bank.py --upload (see the README).";
+  const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
+  const need = s.mode === "royale" ? 2 : 1;
+  $("#lobby-actions").replaceChildren(host
+    ? h("button", { class: "btn primary", disabled: seated < need, onclick: () => send({ t: "start" }) },
+      seated < need ? `Waiting for at least ${need} players` : `Start (${seated} ${seated === 1 ? "player" : "players"})`)
+    : h("p", { class: "muted" }, "Waiting for the host to start."));
+}
+
+function sendSettings() {
+  const out = { odds: {}, filters: {} };
+  for (const input of document.querySelectorAll("#lobby [data-key]")) {
+    const [a, b] = input.dataset.key.split(".");
+    const v = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
+    if (b) out[a][b] = v; else out[a] = v;
+  }
+  send({ t: "settings", settings: out });
+}
+
+// ------------------------------------------------------------------- game --
+function renderHints() {
+  const r = state.round;
+  if (!r) { $("#hints").replaceChildren(); return; }
+  const secs = state.settings.roundSeconds;
+  $("#hints").replaceChildren(...r.hintKeys.map((k) => {
+    const v = r.hints[k];
+    const text = v == null ? `shows at ${Math.round(r.hintAt[k] * secs)}s` : Array.isArray(v) ? v.join(", ") : v;
+    return h("div", { class: `hint ${v == null ? "locked" : "open"}` }, h("span", { class: "hint-label" }, HINT_LABEL[k] || k), h("span", {}, text));
+  }));
+}
+
+function renderGuessBox() {
+  const box = $("#guess-area");
+  const r = state.round;
+  const mine = me();
+  const say = (cls, text) => { box.replaceChildren(h("p", { class: `panel ${cls}` }, text)); guessKey = null; };
+  if (state.phase !== "round" || !mine || !r) { box.replaceChildren(); guessKey = null; return; }
+  if (mine.role === "spectator") return say("muted", "You joined mid-game, so you're watching this one.");
+  if (mine.correct) return say("got", `You got it! +${fmt(mine.points)}`);
+  if (mine.fun) return say("got", "You got it! (No points, you're out.)");
+  if (state.settings.guessLimit && mine.guesses >= state.settings.guessLimit) return say("muted", "No guesses left this song.");
+  const key = `${r.number}:${r.startedAt}`;
+  if (guessKey !== key) { guessKey = key; box.replaceChildren(makePicker()); }
+  $("#skip-btn").textContent = mine.skip ? "Skip voted (undo)" : "Vote to skip";
+  $("#guess-note").textContent = mine.alive ? "" : "You're out, so guesses are just for fun.";
+}
+
+function makePicker() {
+  const input = h("input", { type: "text", id: "guess", placeholder: "Song title or producer…", autocomplete: "off", "aria-autocomplete": "list", "aria-controls": "sug" });
+  const list = h("ul", { class: "sug", id: "sug", role: "listbox", hidden: true });
+  let hits = [], sel = -1;
+  const pick = (hit) => {
+    if (!hit) return;
+    send({ t: "guess", id: hit.entry.i, name: hit.entry.n });
+    input.value = "";
+    list.hidden = true;
+  };
+  const show = () => {
+    hits = search(index, input.value, 12);
+    sel = hits.length ? 0 : -1;
+    list.replaceChildren(...hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
+      h("span", { class: "s-title" }, hit.entry.n),
+      hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
+      h("span", { class: "s-meta" }, [hit.entry.ar, hit.entry.y].filter(Boolean).join(" · ")))));
+    list.hidden = !hits.length;
+  };
+  input.addEventListener("input", show);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" && hits.length) { e.preventDefault(); sel = (sel + 1) % hits.length; }
+    else if (e.key === "ArrowUp" && hits.length) { e.preventDefault(); sel = (sel - 1 + hits.length) % hits.length; }
+    else if (e.key === "Enter") { e.preventDefault(); pick(hits[sel]); return; }
+    else if (e.key === "Escape") { list.hidden = true; return; }
+    else return;
+    [...list.children].forEach((li, k) => li.classList.toggle("on", k === sel));
+  });
+  input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 100));
+  setTimeout(() => input.focus(), 0);
+  return h("div", { class: "guess" },
+    h("div", { class: "picker" }, input, list),
+    h("div", { class: "row guess-row" },
+      h("span", { class: "muted small", id: "guess-note" }),
+      h("span", { class: "lockout", id: "lockout", hidden: true }, "Wrong! Wait a moment…"),
+      h("button", { class: "btn small", id: "skip-btn", onclick: () => send({ t: "skip" }) }, "Vote to skip")));
+}
+
+function renderAnswer() {
+  const box = $("#answer");
+  const r = state.round;
+  if (!r || !r.answer) { box.replaceChildren(); return; }
+  const a = r.answer, mine = me();
+  const other = [a.original !== a.title ? a.original : null, a.romaji && a.romaji !== a.title && a.romaji !== a.original ? a.romaji : null]
+    .filter(Boolean).join(" · ");
+  const actions = state.phase === "over"
+    ? [h("span", { class: "muted small", id: "lobby-in" }), isHost() ? h("button", { class: "btn primary", onclick: () => send({ t: "lobby" }) }, "Back to the lobby") : null]
+    : [h("span", { class: "muted small", id: "next-in" }),
+      mine?.alive && mine.role === "player" ? h("button", { class: "btn", onclick: () => send({ t: "skip" }) }, mine.ready ? "Ready ✓" : "Ready for the next song") : null];
+  const winners = state.phase === "over" ? state.players.filter((p) => p.place === 1).map((p) => p.name) : [];
+  const watch = player?.current;
+  box.replaceChildren(h("section", { class: "panel answer" },
+    winners.length ? h("p", { class: "winner" }, `🏆 ${winners.join(" and ")} win${winners.length > 1 ? "" : "s"}!`) : null,
+    h("div", { class: "muted small" }, r.endedBy === "skip" ? "Skipped. It was…" : "It was…"),
+    h("h2", { class: "answer-title" }, a.title),
+    other ? h("div", { class: "muted" }, other) : null,
+    h("div", {}, [a.producers.length ? `by ${a.producers.join(", ")}` : a.artist, a.vocalists.length ? `feat. ${a.vocalists.join(", ")}` : null, a.published ? a.published.slice(0, 4) : null].filter(Boolean).join(" · ")),
+    h("div", { class: "row" },
+      h("a", { href: `https://vocadb.net/S/${a.id}`, target: "_blank", rel: "noopener" }, "VocaDB"),
+      watch ? h("a", { href: watch.svc === "nico" ? `https://www.nicovideo.jp/watch/${watch.id}` : `https://youtu.be/${watch.id}`, target: "_blank", rel: "noopener" }, watch.svc === "nico" ? "Watch on NicoNico" : "Watch on YouTube") : null),
+    h("div", { class: "row" }, ...actions)));
+}
+
+// Every 200 ms: countdowns, the timer bar, the blur, the live points, and starting the clip on time.
+function tick() {
+  if (!state || !state.round) return;
+  const r = state.round, s = state.settings, now = serverNow();
+  const veil = $("#veil"), cd = $("#countdown"), bar = $("#timebar"), media = $("#media");
+  if (!veil) return;
+  const showVeil = (text) => { veil.hidden = false; veil.textContent = text; };
+  if (state.phase === "loading") {
+    const ready = state.players.filter((p) => p.loaded).length;
+    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready`);
+    cd.textContent = "";
+    bar.style.width = "100%";
+  } else if (state.phase === "round") {
+    const total = s.roundSeconds * 1000;
+    const left = Math.max(0, Math.min(total, r.endsAt - now));
+    const frac = left / total;
+    if (now >= r.startedAt && !playing && mediaOk) { playing = true; player.play(volume()); }
+    // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.
+    const blurAt = 1 - (s.blurFrom ?? 50) / 100;          // as a share of time left
+    const videoShown = s.blur && frac <= blurAt;
+    if (!mediaOk) showVeil("This clip won't play here. Use the hints!");
+    else if (now < r.startedAt) showVeil("Get ready…");
+    else if (!videoShown) showVeil("🎵 Listen…");
+    else veil.hidden = true;
+    media.style.filter = videoShown ? `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)` : "";
+    cd.textContent = now < r.startedAt ? "" : Math.ceil(left / 1000);
+    bar.style.width = `${frac * 100}%`;
+    const pts = $("#points-now");
+    if (pts) {
+      const before = state.players.filter((p) => p.alive && p.correct).length;
+      pts.textContent = fmt(Math.max(s.minPoints, Math.round(s.minPoints + (s.maxPoints - s.minPoints) * frac - s.hintStep * r.revealed.length - s.orderStep * before)));
+    }
+    const lock = $("#lockout");
+    if (lock) lock.hidden = !(me() && now < me().lockedUntil);
+  } else {
+    if (mediaOk) veil.hidden = true; else showVeil("");
+    media.style.filter = "";
+    cd.textContent = "";
+    bar.style.width = "0";
+  }
+  const next = $("#next-in");
+  if (next && r.nextAt) next.textContent = `Next song in ${Math.max(0, Math.ceil((r.nextAt - now) / 1000))}…`;
+  const lobby = $("#lobby-in");
+  if (lobby && r.lobbyAt) lobby.textContent = `Back to the lobby in ${Math.max(0, Math.ceil((r.lobbyAt - now) / 1000))}…`;
+}
+setInterval(tick, 200);
+
+// ------------------------------------------------------------------- start --
+await loadSongs();
+if (code && savedName()) enterRoom(code); else showLanding();
