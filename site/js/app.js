@@ -13,6 +13,15 @@ const POOLS = [["easy", "Easy (top 100)"], ["medium", "Medium (top 500)"], ["har
 const HINT_LABEL = { released: "Released" };
 const BLUR_START = 28, BLUR_END = 3;   // px of blur at the start and end of a song
 const HIDDEN_FILTER = "blur(60px) brightness(0.04)";   // "hidden" video: still playing, but nothing to see
+// Hide the video at once. The filter normally eases over 0.25 s, which let a new song's video or thumbnail show
+// for a moment when the next song started; hiding skips the easing.
+function hideMediaNow(media = $("#media")) {
+  if (!media || media.style.filter === HIDDEN_FILTER) return;
+  media.style.transition = "none";
+  media.style.filter = HIDDEN_FILTER;
+  void media.offsetWidth;   // apply it before the easing comes back
+  media.style.transition = "";
+}
 
 const $ = (sel) => document.querySelector(sel);
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
@@ -386,6 +395,7 @@ function syncMedia() {
   if (state.phase === "loading" && key !== mediaKey) {
     const sameClip = mediaKey?.startsWith(`${r.number}:${clipKey(r.media, r.offset)}:`);
     mediaKey = key;
+    hideMediaNow();
     playing = false;
     soundRetried = false;
     clickWait = false;
@@ -749,7 +759,7 @@ function tick() {
     const left = r.loadUntil ? Math.max(0, Math.ceil((r.loadUntil - now) / 1000)) : null;
     // Not covered by the veil: a player that's drawn over may refuse to start, even muted.
     veil.hidden = true;
-    media.style.filter = HIDDEN_FILTER;
+    hideMediaNow(media);
     $("#stage-note").textContent = `Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready${left !== null ? ` (starting in ${left}s at most)` : ""}`;
     cd.textContent = "";
     bar.style.width = "100%";
@@ -779,8 +789,8 @@ function tick() {
     else veil.hidden = true;
     note.textContent = clickWait && now < r.endsAt ? "🔇 Your browser blocked the sound. Click here (the video area) to start it."
       : !mediaOk || videoShown ? "" : now < r.startedAt ? "Get ready…" : "🎵 Listen…";
-    media.style.filter = videoShown ? `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)`
-      : HIDDEN_FILTER;
+    if (videoShown) media.style.filter = `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)`;
+    else hideMediaNow(media);
     cd.textContent = now < r.startedAt ? "" : Math.ceil(left / 1000);
     bar.style.width = `${frac * 100}%`;
     const pts = $("#points-now");
