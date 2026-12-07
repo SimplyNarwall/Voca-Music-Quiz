@@ -492,7 +492,7 @@ function renderLobby() {
         select("poolMode", "Choose songs by", [["pools", "Pool mix (easy / medium / hard / random)"], ["range", "Custom VocaDB rank range"]])),
       h("div", { class: "settings-grid", "data-pm": "pools" }, POOLS.map(([k, label]) => num(`odds.${k}`, `${label}, chance %`, { min: 0, max: 100 }))),
       h("div", { class: "rank-range", "data-pm": "range" },
-        h("div", { class: "setting" }, h("span", {}, "Only songs ranked between (1 = most popular on VocaDB)"),
+        h("div", { class: "setting" }, h("span", {}, "Only songs ranked between (1 = most viewed)"),
           h("b", { id: "rank-label" })),
         ...[["rankFrom", "From"], ["rankTo", "To"]].map(([k, label]) => h("label", { class: "range-row" }, h("span", {}, label),
           h("input", { type: "range", min: 1, max: 1500, step: 1, "data-key": `filters.${k}`,
@@ -692,7 +692,8 @@ function makePicker() {
 
 // VocaDB's numbers for the song: popularity rank, favorites, likes (score = 3 per favorite + 2 per like), score.
 function songFacts(a) {
-  const facts = [a.rank ? `#${fmt(a.rank)} most popular on VocaDB` : "Outside VocaDB's top 1,500"];
+  const facts = [a.rank ? `#${fmt(a.rank)} most viewed` : "Outside the top 1,500"];
+  if (a.views?.total) facts.push(`▶ ${fmt(a.views.total)} views (YouTube ${fmt(a.views.yt)} + NicoNico ${fmt(a.views.nico)})`);
   if (a.favorites != null) {
     facts.push(`❤ ${fmt(a.favorites)} favorites`);
     const likes = Math.max(0, Math.round((a.score - 3 * a.favorites) / 2));

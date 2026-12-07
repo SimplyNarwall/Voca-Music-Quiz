@@ -818,8 +818,9 @@ export function answerOf(s) {
     id: s.id, title: s.title, original: s.original || null, romaji: s.romaji || null,
     artist: s.artist || null, producers: s.producers || [], vocalists: s.vocalists || [],
     published: s.published || null,
-    // VocaDB numbers for the reveal. rank = place among originals by rating (null outside the top 1500).
+    // Numbers for the reveal. rank = place by total views among the banked top songs (null outside the top 1500).
     rank: Number.isInteger(s.rank) ? s.rank : null, score: s.score || 0,
     favorites: Number.isInteger(s.favorites) ? s.favorites : null,
+    views: s.views && Number.isFinite(s.views.total) ? { total: s.views.total, yt: s.views.yt || 0, nico: s.views.nico || 0 } : null,
   };
 }

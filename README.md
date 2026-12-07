@@ -47,15 +47,23 @@ You need a free Cloudflare account and Node.js. This works on a Mac; the steps a
 
 **To update the site after new code lands:** pull in GitHub Desktop, then run `node scripts/setup.mjs` again. It only uploads the new code and keeps your songs.
 
-**Monthly upkeep:** run `node scripts/setup.mjs --upkeep`. It takes about 8 minutes and does four things:
+**Monthly upkeep:** run `node scripts/setup.mjs --upkeep`. It takes about 10 minutes and does four things:
 - uploads the newest code
-- refreshes the top 1,500 with current VocaDB ratings and video links (songs that dropped out of the top 1,500 leave the easy, medium and hard pools)
+- refreshes the 1,500 most-viewed songs with current view counts and video links (songs that dropped out of the top 1,500 leave the easy, medium and hard pools)
 - gives songs whose videos kept failing another chance
 - adds 500 more random songs
 
 Solve rates are kept.
 
 **Just add random songs:** run `node scripts/setup.mjs --more-random 1000`.
+
+**YouTube views:** songs are ranked by total views (every YouTube and NicoNico upload VocaDB lists, added up), and the most-viewed upload is the one that plays. NicoNico views work with no setup. YouTube views need a free YouTube API key, made once:
+1. Go to https://console.cloud.google.com and sign in with any Google account. Make a project if it asks (any name).
+2. In the search bar at the top, search **YouTube Data API v3**, open it and click **Enable**.
+3. Go to **APIs & Services → Credentials**, click **Create credentials → API key**, and copy the key.
+4. Run `node scripts/setup.mjs --upkeep`. The first time it asks for the key; paste it and press Enter. It's saved in `worker/.deploy.json` on your computer only (never uploaded to GitHub).
+
+It's free: an upkeep uses about 5% of the daily allowance, and there's no card needed. To change the key later, run `node scripts/setup.mjs --upkeep --youtube-key YOUR_KEY` (or `--youtube-key none` to go back to NicoNico views only).
 
 **Solve rates:** every time a song is played, the game records how many players heard it and how many got it, and the answer screen shows the all-time rate. If a song's clip won't play for anyone 3 times in a row, it's skipped until the next upkeep.
 

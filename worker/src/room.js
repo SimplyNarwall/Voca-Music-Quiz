@@ -76,7 +76,7 @@ export class Room {
   }
 }
 
-// Pools: easy / medium / hard = the top 100 / 500 / 1500 originals by VocaDB rating;
+// Pools: easy / medium / hard = the top 100 / 500 / 1500 originals by total views (YouTube + NicoNico);
 // random = the random sample that scripts/bank.mjs --random adds to.
 export const POOL_RANK = { easy: 100, medium: 500, hard: 1500 };
 

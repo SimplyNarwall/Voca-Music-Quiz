@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Build the song bank from VocaDB and upload it to the game's worker. Needs Node 20 or newer, nothing else.
 //
-//   node scripts/bank.mjs --ranked 1500                  the top 1500 originals by rating (easy/medium/hard pools)
+//   node scripts/bank.mjs --ranked 1500                  the 1500 most-viewed originals (easy/medium/hard pools)
+//                                                        set VOCA_YT_KEY to a YouTube API key to count YouTube views
 //   node scripts/bank.mjs --random 500                   add 500 random songs to the random pool
 //   node scripts/bank.mjs --random 500 --min-score 20    ...only ones with some VocaDB ratings
 //   add --upload to send them to the worker (needs VOCA_WORKER and VOCA_ADMIN_TOKEN), or --out bank.json to look first,
@@ -39,10 +40,11 @@ async function get(params) {
   throw new Error("VocaDB kept failing, try again later");
 }
 
+// Every working upload VocaDB lists for a song on one site (official ones first), for views and playback.
 function ids(item, service) {
-  const pvs = (item.pvs || []).filter((p) => p.service === service && !p.disabled)
+  const pvs = (item.pvs || []).filter((p) => p.service === service && !p.disabled && p.pvType !== "Other")
     .sort((a, b) => (a.pvType === "Original" ? 0 : 1) - (b.pvType === "Original" ? 0 : 1));
-  return [...new Set(pvs.map((p) => p.pvId))].slice(0, 3);
+  return [...new Set(pvs.map((p) => p.pvId))].slice(0, 8);
 }
 
 export function song(item, rank = null, sample = false) {
@@ -68,21 +70,89 @@ export function song(item, rank = null, sample = false) {
     lengthSeconds: item.lengthSeconds || 0, score: item.ratingScore || 0,
     // VocaDB's rating score = 3 per favorite + 2 per like, so likes can be worked out from the two.
     favorites: item.favoritedTimes || 0,
-    media,
+    media,   // trimmed to the 3 most-viewed per site by addViews (or the first 3 without views)
   };
 }
 
-export async function ranked(n) {
-  const out = [];
-  for (let start = 0; start < n; start += 100) {
-    log(`ranked ${start + 1}-${Math.min(n, start + 100)} of ${n}`);
-    const page = await get({ ...BASE, sort: "RatingScore", start, maxResults: Math.min(100, n - start) });
-    page.items.forEach((item, k) => { const s = song(item, start + k + 1); if (s) out.push(s); });
+// ---------------------------------------------------------------- views --
+// Total views = every upload VocaDB lists on YouTube and NicoNico, added up. YouTube needs a free API key
+// (see the README); without one only NicoNico views count. NicoNico's numbers come from its snapshot search API.
+const YT_API = "https://www.googleapis.com/youtube/v3/videos";
+const NICO_API = "https://snapshot.search.nicovideo.jp/api/v2/snapshot/video/contents/search";
+
+async function fetchJson(url, what) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(30_000) });
+      if (res.status === 400 || res.status === 403) throw Object.assign(new Error(`${what}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`), { fatal: true });
+      if (!res.ok) throw new Error(`${what}: HTTP ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      if (err.fatal || attempt === 2) throw err;
+      await sleep(3000 * (attempt + 1));
+    }
   }
-  return out;
 }
 
-export async function randomSample(n, minScore = 0) {
+async function youtubeViews(ids, key) {
+  const views = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    const data = await fetchJson(`${YT_API}?${new URLSearchParams({ part: "statistics", id: batch.join(","), key })}`, "YouTube");
+    for (const v of data.items || []) views.set(v.id, Number(v.statistics?.viewCount) || 0);
+    if (i % 1000 === 0) log(`YouTube views ${Math.min(ids.length, i + 50)}/${ids.length}`);
+  }
+  return views;
+}
+
+async function nicoViews(ids) {
+  const views = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    const params = new URLSearchParams({ q: "", targets: "title", fields: "contentId,viewCounter", _sort: "-viewCounter", _limit: "100", _context: "voca-music-quiz" });
+    batch.forEach((id, k) => params.append(`filters[contentId][${k}]`, id));
+    const data = await fetchJson(`${NICO_API}?${params}`, "NicoNico");
+    for (const v of data.data || []) views.set(v.contentId, Number(v.viewCounter) || 0);
+    if (i % 1000 === 0) log(`NicoNico views ${Math.min(ids.length, i + 50)}/${ids.length}`);
+    await sleep(500);
+  }
+  return views;
+}
+
+// Adds views = {total, yt, nico} to each song and puts each site's most-viewed upload first for playback.
+export async function addViews(songs, { youtubeKey } = {}) {
+  const all = (svc) => [...new Set(songs.flatMap((s) => s.media[svc]))];
+  let yt = new Map(), nico = new Map();
+  if (youtubeKey) {
+    try { yt = await youtubeViews(all("yt"), youtubeKey); } catch (err) { log(`Couldn't read YouTube views (${err.message}). Using NicoNico views only.`); }
+  } else log("No YouTube key, so only NicoNico views count (see the README to add one).");
+  try { nico = await nicoViews(all("nico")); } catch (err) { log(`Couldn't read NicoNico views (${err.message}).`); }
+  for (const s of songs) {
+    const sum = (svc, map) => s.media[svc].reduce((a, id) => a + (map.get(id) || 0), 0);
+    const byViews = (svc, map) => [...s.media[svc]].sort((a, b) => (map.get(b) || 0) - (map.get(a) || 0)).slice(0, 3);
+    s.views = { yt: sum("yt", yt), nico: sum("nico", nico) };
+    s.views.total = s.views.yt + s.views.nico;
+    s.media = { nico: byViews("nico", nico), yt: byViews("yt", yt) };
+  }
+  return songs;
+}
+
+// The n most-viewed songs. Candidates are VocaDB's top `candidates` originals by rating (a much wider net than n,
+// so songs VocaDB's community rates low but lots of people watch still make it in); they're then ranked by views.
+export async function ranked(n, { youtubeKey, candidates = Math.max(n * 3, 1000) } = {}) {
+  const pool = [];
+  for (let start = 0; start < candidates; start += 100) {
+    log(`candidates ${start + 1}-${Math.min(candidates, start + 100)} of ${candidates}`);
+    const page = await get({ ...BASE, sort: "RatingScore", start, maxResults: Math.min(100, candidates - start) });
+    for (const item of page.items) { const s = song(item); if (s) pool.push(s); }
+    if (page.items.length < 100) break;
+  }
+  await addViews(pool, { youtubeKey });
+  pool.sort((a, b) => b.views.total - a.views.total || b.score - a.score);
+  return pool.slice(0, n).map((s, i) => ({ ...s, rank: i + 1 }));
+}
+
+export async function randomSample(n, minScore = 0, { youtubeKey } = {}) {
   const params = { ...BASE, sort: "AdditionDate", maxResults: 1, getTotalCount: "true", ...(minScore ? { minScore } : {}) };
   const total = (await get(params)).totalCount;
   log(`${total} songs to pick from`);
@@ -96,7 +166,7 @@ export async function randomSample(n, minScore = 0) {
     }
     log(`random ${out.length}/${n}`);
   }
-  return out;
+  return addViews(out, { youtubeKey });
 }
 
 export async function upload(songs, worker = process.env.VOCA_WORKER, token = process.env.VOCA_ADMIN_TOKEN) {
@@ -138,8 +208,9 @@ async function main() {
   const args = process.argv.slice(2);
   const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   let songs = opt("--in") ? JSON.parse(readFileSync(opt("--in"), "utf8")) : [];
-  if (opt("--ranked")) songs = songs.concat(await ranked(Number(opt("--ranked"))));
-  if (opt("--random")) songs = songs.concat(await randomSample(Number(opt("--random")), Number(opt("--min-score") || 0)));
+  const youtubeKey = process.env.VOCA_YT_KEY;
+  if (opt("--ranked")) songs = songs.concat(await ranked(Number(opt("--ranked")), { youtubeKey }));
+  if (opt("--random")) songs = songs.concat(await randomSample(Number(opt("--random")), Number(opt("--min-score") || 0), { youtubeKey }));
   if (!songs.length) {
     console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).map((l) => l.slice(3)).join("\n"));
     return;

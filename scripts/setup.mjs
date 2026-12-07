@@ -121,14 +121,26 @@ const sendSongs = async (songs) => {
 const fromVocaDB = async (what, fn) => {
   try { return await fn(); } catch (err) { fail(`Couldn't get ${what} from VocaDB: ${err.message}\nRun this again later to retry.`); }
 };
+// YouTube views need a free API key (README: "YouTube views"). Asked once, kept in worker/.deploy.json.
+const keyArg = opt("--youtube-key");
+if (keyArg != null) { state.youtubeKey = keyArg === "none" ? "" : keyArg; save(); }
+const youtubeKey = async () => {
+  if (state.youtubeKey == null) {
+    console.log("\nSongs are ranked by views. To count YouTube views, paste a YouTube API key (see the README, \"YouTube views\").");
+    state.youtubeKey = await ask("YouTube API key (or just press Enter to count NicoNico views only): ");
+    save();
+  }
+  return state.youtubeKey || undefined;
+};
 let current = 0;
 try { current = (await (await fetch(`${state.url}/api/songs`)).json()).length; } catch { /* site still starting */ }
 const upkeep = args.includes("--upkeep") || args.includes("--rebuild-bank");
 const firstTime = !current;
 let moreRandom = Number(opt("--more-random") || 0);
 if (firstTime || upkeep) {
-  say(`${firstTime ? "Building" : "Refreshing"} the top 1500 songs from VocaDB (about 1 minute)`);
-  const top = await fromVocaDB("the top songs", () => ranked(1500));
+  const key = await youtubeKey();
+  say(`${firstTime ? "Building" : "Refreshing"} the 1500 most-viewed songs (about 3 minutes)`);
+  const top = await fromVocaDB("the top songs", () => ranked(1500, { youtubeKey: key }));
   say(`Uploading ${top.length} songs`);
   const at = await sendSongs(top);
   if (!firstTime && at) {
@@ -139,7 +151,7 @@ if (firstTime || upkeep) {
 }
 if (moreRandom) {
   say(`Adding ${moreRandom} random songs to the random pool (about ${Math.ceil(moreRandom / 300) + 1} minutes)`);
-  const extra = await fromVocaDB("random songs", () => randomSample(moreRandom));
+  const extra = await fromVocaDB("random songs", async () => randomSample(moreRandom, undefined, { youtubeKey: await youtubeKey() }));
   await sendSongs(extra);
 }
 try {

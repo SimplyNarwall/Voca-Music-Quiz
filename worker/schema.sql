@@ -2,7 +2,7 @@
 -- The song bank, filled by: node scripts/setup.mjs (see the README)
 CREATE TABLE IF NOT EXISTS bank (
   song_id INTEGER PRIMARY KEY,   -- VocaDB song id
-  rank INTEGER,                  -- rank by VocaDB rating among originals (easy <= 100, medium <= 500, hard <= 1500)
+  rank INTEGER,                  -- rank by total views (YouTube + NicoNico) (easy <= 100, medium <= 500, hard <= 1500)
   sample INTEGER NOT NULL DEFAULT 0,   -- 1 = in the random pool
   year INTEGER,                  -- release year, for the year filter
   score INTEGER,                 -- VocaDB rating score, for the rating filter
