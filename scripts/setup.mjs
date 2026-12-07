@@ -6,6 +6,7 @@
 //   node scripts/setup.mjs --upkeep            monthly upkeep: new code, fresh VocaDB ratings and top 1500,
 //                                              fixed video links, and 500 more random songs (about 8 minutes)
 //   node scripts/setup.mjs --more-random 500   just adds 500 more random songs to the random pool
+//   node scripts/setup.mjs --refresh-views     just counts views for songs that don't have them yet
 //   node scripts/setup.mjs --favorites         just adds every song by the producers in scripts/favorite-producers.json
 //
 // It remembers your database, site address and admin password in worker/.deploy.json (not part of git).
@@ -14,7 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { ranked, randomSample, producerSongs, upload, bankStatus, pruneRanks, checkYoutubeKey } from "./bank.mjs";
+import { ranked, randomSample, producerSongs, songsById, upload, bankStatus, pruneRanks, checkYoutubeKey } from "./bank.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKER = `${ROOT}worker`;
@@ -110,7 +111,9 @@ if (!state.adminToken) {
 }
 
 // 6. Song bank. Play stats (solve rates) live in their own table, so none of this touches them.
+const sentIds = new Set();
 const sendSongs = async (songs) => {
+  for (const s of songs) sentIds.add(s.id);
   for (let tries = 0; ; tries++) {
     try { return await upload(songs, state.url, state.adminToken); } catch (err) {
       if (tries >= 4) fail(`Song upload failed: ${err.message}\nRun this again later.`);
@@ -199,6 +202,17 @@ if (moreRandom) {
   say(`Adding ${moreRandom} random songs to the random pool (about ${Math.ceil(moreRandom / 300) + 1} minutes)`);
   const extra = await fromVocaDB("random songs", async () => randomSample(moreRandom, undefined, { youtubeKey: await youtubeKey() }));
   await sendSongs(extra);
+}
+// Songs banked before view counts existed (or whose counts failed) get them now, on --upkeep or --refresh-views.
+if ((upkeep && !firstTime) || args.includes("--refresh-views")) {
+  let entries = [];
+  try { entries = await (await fetch(`${state.url}/api/songs?fresh=${Date.now()}`)).json(); } catch { /* site busy */ }
+  const missing = entries.filter((e) => e.vw == null && !sentIds.has(e.i)).map((e) => e.i);
+  if (missing.length) {
+    say(`Counting views for ${missing.length} older songs (about ${Math.ceil(missing.length / 50)} minutes)`);
+    const songs = await fromVocaDB("older songs", async () => songsById(missing, { youtubeKey: await youtubeKey() }));
+    await sendSongs(songs);
+  }
 }
 try {
   const c = await bankStatus(state.url, state.adminToken);

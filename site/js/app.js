@@ -744,7 +744,7 @@ function makePicker() {
 // VocaDB's numbers for the song: popularity rank, favorites, likes (score = 3 per favorite + 2 per like), score.
 function songFacts(a) {
   const facts = [a.rank ? `#${fmt(a.rank)} most viewed` : "Outside the top 1,500"];
-  if (a.views?.total) facts.push(`▶ ${fmt(a.views.total)} views (YouTube ${fmt(a.views.yt)} + NicoNico ${fmt(a.views.nico)})`);
+  facts.push(a.views?.total ? `▶ ${fmt(a.views.total)} views (YouTube ${fmt(a.views.yt)} + NicoNico ${fmt(a.views.nico)})` : "▶ views not counted yet");
   if (a.favorites != null) {
     facts.push(`❤ ${fmt(a.favorites)} favorites`);
     const likes = Math.max(0, Math.round((a.score - 3 * a.favorites) / 2));

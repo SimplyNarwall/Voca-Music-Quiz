@@ -248,6 +248,20 @@ export async function producerSongs(names, { youtubeKey } = {}) {
   return addViews(out, { youtubeKey });
 }
 
+// Specific songs by VocaDB id, with views: used by upkeep for banked songs that have no view counts yet.
+export async function songsById(ids, { youtubeKey } = {}) {
+  const out = [];
+  for (const [k, id] of ids.entries()) {
+    try {
+      const item = await get({ fields: BASE.fields, lang: BASE.lang }, `${API}/${id}`);
+      const s = song(item, null, false);
+      if (s) out.push(s);
+    } catch (err) { log(`song ${id}: ${err.message}`); }
+    if (k % 50 === 49) log(`songs ${k + 1}/${ids.length}`);
+  }
+  return addViews(out, { youtubeKey });
+}
+
 export async function randomSample(n, minScore = 0, { youtubeKey } = {}) {
   const params = { ...BASE, sort: "AdditionDate", maxResults: 1, getTotalCount: "true", ...(minScore ? { minScore } : {}) };
   const total = (await get(params)).totalCount;
