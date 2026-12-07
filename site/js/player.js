@@ -12,7 +12,8 @@
 
 const NICO = "https://embed.nicovideo.jp";
 const LOAD_TIMEOUT_MS = 7_000;    // per upload; the server starts the round after 10 s regardless
-const SEEK_GRACE_MS = 2_000;     // after seeking, call it ready even if the position report is slow
+const SEEK_GRACE_MS = 2_000;
+const NICO_START_MS = 6_000;     // after NicoNico's player has loaded, how long its video may take to start     // after seeking, call it ready even if the position report is slow
 const debug = new URLSearchParams(location.search).has("debug");
 // With ?debug, player events are logged to the console and kept for a "Copy debug log" button (bottom right).
 const debugLines = [];
@@ -152,12 +153,12 @@ export class ClipPlayer {
       frame.className = "clip-frame";
       frame.src = `${NICO}/watch/${encodeURIComponent(id)}?jsapi=1&playerId=${playerId}`;
       const done = (ok, why) => {
-        clearTimeout(timer);
+        clearTimeout(this.nico?.timer ?? timer);
         if (this.nico) this.nico.pending = null;
         ok ? resolve(true) : reject(new Error(why));
       };
       const timer = setTimeout(() => done(false, `timed out (${this.nico?.status ? `status ${this.nico.status}` : this.nico?.loaded ? "loaded, never played" : "never loaded"})`), this.timeoutMs || LOAD_TIMEOUT_MS);
-      this.nico = { frame, playerId, seeked: false, pending: { offset, done, token } };
+      this.nico = { frame, playerId, seeked: false, timer, pending: { offset, done, token } };
       this.box.dataset.svc = "nico";
       this.box.append(frame);
     });
@@ -183,11 +184,15 @@ export class ClipPlayer {
     if (!p) return;   // already loaded; nothing to do with later events
     if (m.eventName === "loadComplete") {
       this.nico.loaded = true;
+      // The video exists and the player is up; starting the stream can still take a few seconds, so allow more time.
+      clearTimeout(this.nico.timer);
+      this.nico.timer = setTimeout(() => p.done(false, `timed out after loading (status ${this.nico?.status})`), NICO_START_MS);
       this.nicoSend("mute", { mute: true });
       this.nicoSend("commentVisibilityChange", { commentVisibility: this.comments !== false });
       this.nicoSend("play");
     } else if (m.eventName === "playerStatusChange" && m.data?.playerStatus === 2 && !this.nico.seeked) {
       this.nico.seeked = true;
+      clearTimeout(this.nico.timer);   // it plays: from here it's ready within SEEK_GRACE_MS, whatever the seek does
       if (p.offset > 0) {
         this.nicoSend("seek", { time: p.offset * 1000 });
         // Some videos report their position late; don't hold everyone up for it. play() seeks again.
