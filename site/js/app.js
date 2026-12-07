@@ -57,7 +57,8 @@ let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
 let soundCheckAt = 0;         // when to check that the clip is really playing
 let soundRetried = false;     // one quiet retry per song before asking for a click on the video
-let clickWait = false;        // the sound was blocked: waiting for the player to click the video itself
+let clickWait = false;
+const debugLog = new URLSearchParams(location.search).has("debug");        // the sound was blocked: waiting for the player to click the video itself
 
 // Play from where the room is now (for a late start, a blocked tab, or coming back to this tab).
 function catchUp() {
@@ -760,8 +761,8 @@ function tick() {
     // the clip and ask for a click on the video area. Once it's playing, jump to where everyone else is.
     const blocked = playing && mediaOk && now >= soundCheckAt && now < r.endsAt && !player.isPlaying();
     if (clickWait && player.isPlaying()) { clickWait = false; catchUp(); }
-    else if (blocked && !soundRetried) { soundRetried = true; catchUp(); }
-    else if (blocked && !clickWait) { clickWait = true; player.pause(); }
+    else if (blocked && !soundRetried) { soundRetried = true; if (debugLog) console.log("[player] sound check failed, retrying:", player.describe()); catchUp(); }
+    else if (blocked && !clickWait) { clickWait = true; if (debugLog) console.log("[player] still blocked, asking for a click:", player.describe()); player.pause(); }
     media.classList.toggle("clickable", clickWait && now < r.endsAt);
     // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.
     const blurAt = 1 - (s.blurFrom ?? 50) / 100;          // as a share of time left

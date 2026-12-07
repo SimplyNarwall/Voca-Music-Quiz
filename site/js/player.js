@@ -65,6 +65,7 @@ export class ClipPlayer {
   play(volume = this.volume, at = null) {
     this.volume = volume;
     if (!this.current) return;
+    log("play", this.current.svc, this.current.id, "at", at, "activation", navigator.userActivation?.hasBeenActive);
     if (this.current.svc === "nico") {
       this.nicoSend("mute", { mute: false });
       this.nicoSend("volumeChange", { volume });
@@ -80,6 +81,12 @@ export class ClipPlayer {
   }
 
   // Is sound actually coming out? Browsers can block unmuted playback in a tab nobody has clicked in yet.
+  // For the ?debug log: what the player last reported.
+  describe() {
+    if (this.current?.svc === "nico") { const n = this.nico || {}; return `nico status ${n.status} muted ${n.muted} lastTime ${n.lastTime} ${Date.now() - (n.lastTimeAt || 0)}ms ago`; }
+    try { return `yt state ${this.yt.getPlayerState()} muted ${this.yt.isMuted()}`; } catch { return "no player"; }
+  }
+
   isPlaying() {
     if (!this.current) return true;   // nothing to play
     if (this.current.svc === "nico") {
