@@ -322,3 +322,21 @@ test("a custom rank range replaces the pool mix", async () => {
   assert.deepEqual([f.game.settings.filters.rankFrom, f.game.settings.filters.rankTo], [200, 900]);
   assert.equal(f.game.pickPool(), "range");
 });
+
+test("favorite producers: favPercent decides how often the fav pool is tried first", async () => {
+  const pools = [];
+  const f = fakeRoom();
+  const load = f.game.io.loadSong;
+  f.game.io.loadSong = async (pool, exclude, filters) => { pools.push(pool); return load(pool, exclude, filters); };
+  f.game.connect(1);
+  f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
+  f.game.message(1, { t: "settings", settings: { favPercent: 100, filters: { favProducers: ["iyowa"] } } });
+  assert.equal(f.game.settings.favPercent, 100);
+  assert.deepEqual(f.game.settings.filters.favProducers, ["iyowa"]);
+  await f.game.pickSong();
+  assert.equal(pools[0], "fav");
+  pools.length = 0;
+  f.game.message(1, { t: "settings", settings: { favPercent: 0 } });
+  await f.game.pickSong();
+  assert.notEqual(pools[0], "fav");
+});

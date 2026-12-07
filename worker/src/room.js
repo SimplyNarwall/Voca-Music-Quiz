@@ -85,6 +85,15 @@ export function bankFilter(pool, filters = {}) {
   const where = [];
   const args = [];
   if (pool === "random") where.push("sample = 1");
+  else if (pool === "fav") {
+    // Songs by any of the lobby's favorite producers (the song's producers are a JSON list in data).
+    const names = (filters?.favProducers || []).slice(0, 20);
+    if (!names.length) where.push("0");
+    else {
+      where.push(`EXISTS (SELECT 1 FROM json_each(bank.data, '$.producers') WHERE json_each.value IN (${names.map(() => "?").join(",")}))`);
+      args.push(...names);
+    }
+  }
   else if (pool === "range") {
     // A custom slice of the ranked songs, e.g. VocaDB's #200 to #800.
     where.push("rank IS NOT NULL AND rank BETWEEN ? AND ?");

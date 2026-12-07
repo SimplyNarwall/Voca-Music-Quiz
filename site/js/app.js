@@ -478,6 +478,18 @@ function allVocalists() {
 }
 const topVocalists = () => allVocalists().slice(0, 24);
 
+// Every producer in the bank, most songs first.
+let producerCache = null;
+function allProducers() {
+  if (producerCache?.list === songList) return producerCache.names;
+  const count = new Map();
+  for (const e of songList) for (const p of new Set(String(e.ar || "").split(/,\s*/).filter(Boolean))) count.set(p, (count.get(p) || 0) + 1);
+  const names = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  producerCache = { list: songList, names };
+  return names;
+}
+const setFavs = (list) => send({ t: "settings", settings: { filters: { favProducers: [...list] } } });
+
 function renderLobby() {
   const s = state.settings;
   const host = isHost();
@@ -520,6 +532,20 @@ function renderLobby() {
             send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
           } }),
         h("datalist", { id: "singer-list" })),
+      h("h3", { class: "section-label" }, "Favorite producers"),
+      h("p", { class: "muted small" }, "Mix in songs by producers you pick, from any rank, alongside the songs above."),
+      h("div", { class: "settings-grid" }, num("favPercent", "Share of songs from favorites, %", { min: 0, max: 100 })),
+      h("div", { class: "vocalists", id: "fav-producers" }),
+      h("label", { class: "setting singer-add", id: "producer-add" }, h("span", {}, "Add any producer from the bank (type to search)"),
+        h("input", { type: "text", list: "producer-list", id: "producer-input", placeholder: "e.g. iyowa, PinocchioP…", autocomplete: "off",
+          onchange: (e) => {
+            const want = e.target.value.trim().toLowerCase();
+            const name = allProducers().find((v) => v.toLowerCase() === want);
+            if (!name || !isHost()) return;
+            e.target.value = "";
+            setFavs(new Set([...(state.settings.filters.favProducers || []), name]));
+          } }),
+        h("datalist", { id: "producer-list" })),
       h("h3", { class: "section-label" }, "Clip"),
       h("div", { class: "settings-grid" }, CLIP_FIELDS.map(([k, label]) => num(k, label))),
       h("div", { class: "mode-box" },
@@ -568,6 +594,16 @@ function renderLobby() {
         if (next.has(v)) next.delete(v); else next.add(v);
         send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
       } }, v)));
+  const favs = new Set(s.filters.favProducers || []);
+  $("#fav-producers").replaceChildren(
+    h("span", { class: "muted small" }, favs.size ? "Favorites: " : "Pick favorites: "),
+    ...[...new Set([...favs, ...allProducers().slice(0, 16)])].map((v) => h("button", {
+      class: `chip ${favs.has(v) ? "on" : ""}`, disabled: !host,
+      onclick: () => { const next = new Set(favs); if (next.has(v)) next.delete(v); else next.add(v); setFavs(next); } }, v)));
+  const prods = allProducers();
+  const pl = $("#producer-list");
+  if (pl.dataset.n !== String(prods.length)) { pl.dataset.n = prods.length; pl.replaceChildren(...prods.map((v) => h("option", { value: v }))); }
+  $("#producer-add").hidden = !host;
   const all = allVocalists();
   const dl = $("#singer-list");
   if (dl.dataset.n !== String(all.length)) { dl.dataset.n = all.length; dl.replaceChildren(...all.map((v) => h("option", { value: v }))); }
@@ -591,12 +627,12 @@ function renderLobby() {
 // How many banked songs the lobby's pools and filters can pick from, asked from the server when they change.
 let matchCount = { key: null, n: null };
 let matchAsking = null;
-const matchKey = (s) => JSON.stringify([s.poolMode, s.odds, s.filters]);
+const matchKey = (s) => JSON.stringify([s.poolMode, s.odds, s.filters, s.favPercent]);
 function refreshMatchCount(s) {
   const key = matchKey(s);
   if (matchCount.key === key || matchAsking === key) return;
   matchAsking = key;
-  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ poolMode: s.poolMode, odds: s.odds, filters: s.filters }) })
+  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ poolMode: s.poolMode, odds: s.odds, filters: s.filters, favPercent: s.favPercent }) })
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => { if (data && matchAsking === key) { matchCount = { key, n: data.n }; if (state?.phase === "lobby") renderLobby(); } })
     .catch(() => {})

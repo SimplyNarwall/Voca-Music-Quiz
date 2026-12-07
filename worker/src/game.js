@@ -25,7 +25,8 @@ export const DEFAULT_SETTINGS = {
   odds: { easy: 30, medium: 50, hard: 20, random: 0 },
   // Song filters, like AMQ's lobby sliders. Applied on top of the pools. 0 = no limit.
   poolMode: "pools",        // "pools" = the easy/medium/hard/random mix below; "range" = VocaDB rank rankFrom..rankTo
-  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [], rankFrom: 1, rankTo: 1500 },
+  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [], rankFrom: 1, rankTo: 1500, favProducers: [] },
+  favPercent: 0,            // this share of songs (%) comes from filters.favProducers, the rest from the pools/range
   source: "nico",           // which upload to try first; the other is the backup
   startMin: 10,             // the clip starts somewhere between these points of the song, in %
   startMax: 60,
@@ -51,7 +52,7 @@ export const DEFAULT_SETTINGS = {
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
   hintStep: [0, 1000], orderStep: [0, 1000], wrongStep: [0, 1000], videoStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
-  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
+  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12], favPercent: [0, 100],
 };
 
 // Hints that appear at these fractions of the round, each taking hintStep off a correct answer.
@@ -244,6 +245,7 @@ export class RoomGame {
       if (f.rankTo !== undefined) nf.rankTo = num(f.rankTo, 1, 1500) || 1500;
       if (nf.rankFrom > nf.rankTo) [nf.rankFrom, nf.rankTo] = [nf.rankTo, nf.rankFrom];
       if (Array.isArray(f.vocalists)) nf.vocalists = [...new Set(f.vocalists.map((v) => clean(v, 40)).filter(Boolean))].slice(0, 20);
+      if (Array.isArray(f.favProducers)) nf.favProducers = [...new Set(f.favProducers.map((v) => clean(v, 60)).filter(Boolean))].slice(0, 20);
       next.filters = nf;
     }
     if (s.odds) {
@@ -308,7 +310,13 @@ export class RoomGame {
   async pickSong() {
     const pool = this.pickPool();
     // A rank range is exact: no falling back to other pools.
-    const order = pool === "range" ? ["range"] : [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
+    let order = pool === "range" ? ["range"] : [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
+    // Favorite producers: favPercent % of songs are theirs (any rank, other filters still apply). At 100 % only theirs.
+    const s = this.settings;
+    if (s.filters.favProducers?.length && s.favPercent > 0) {
+      if (s.favPercent >= 100) order = ["fav"];
+      else if (this.random() * 100 < s.favPercent) order = ["fav", ...order];
+    }
     // Everything that matches has been played: start over, but keep the most recent half off-limits so
     // repeats come back least-recently-played first and never twice in a row.
     const recent = () => { const n = Math.floor(this.used.size / 2); return n ? [...this.used].slice(-n) : []; };
