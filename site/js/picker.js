@@ -3,7 +3,7 @@
 // A search matches titles, other names, the producer ("wowaka" lists every wowaka song) and the singers
 // ("teto" lists Kasane Teto songs), with singer matches ranked a little below the rest.
 
-import { normalize } from "./match.js";
+import { normalize, editDistance } from "./match.js";
 
 export const MAX_RESULTS = 40;
 
@@ -77,6 +77,11 @@ function scoreName(q, qWords, name) {
   if (bn === bq) return 95;
   if (bn.startsWith(bq)) return 80;
   if (bn.includes(bq)) return 45;
+  // Small typos ("siaban"): the start of the name within 1 edit (2 for 10+ letters). Ranked below every real match.
+  if (bq.length >= 5) {
+    const allowed = bq.length >= 10 ? 2 : 1;
+    if (editDistance(bq, bn.slice(0, bq.length), allowed) <= allowed) return 30;
+  }
   return 0;
 }
 
