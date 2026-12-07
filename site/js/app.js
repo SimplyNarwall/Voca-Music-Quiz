@@ -552,7 +552,7 @@ function makePicker() {
     list.replaceChildren(...(hits.length ? hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
       h("span", { class: "s-title" }, hit.entry.n),
       hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
-      h("span", { class: "s-meta" }, [hit.entry.ar, hit.entry.y].filter(Boolean).join(" · "))))
+      hit.entry.ar ? h("span", { class: "s-meta" }, hit.entry.ar) : null))
       : [h("li", { class: "empty" }, empty)]));
     list.hidden = false;
   };
