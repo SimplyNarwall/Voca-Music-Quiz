@@ -482,8 +482,16 @@ function renderLobby() {
         select("source", "Play clips from", [["nico", "NicoNico first, YouTube backup"], ["yt", "YouTube first, NicoNico backup"]]),
         check("blur", "Show the video blurred partway through, sharpening to the end"),
         select("comments", "NicoNico comments", [["on", "On whenever the video shows"], ["off", "Off"]])),
-      h("h3", { class: "section-label" }, "Song pools (chance of each, %)"),
-      h("div", { class: "settings-grid" }, POOLS.map(([k, label]) => num(`odds.${k}`, label, { min: 0, max: 100 }))),
+      h("h3", { class: "section-label" }, "Which songs"),
+      h("div", { class: "settings-grid" },
+        select("poolMode", "Choose songs by", [["pools", "Pool mix (easy / medium / hard / random)"], ["range", "Custom VocaDB rank range"]])),
+      h("div", { class: "settings-grid", "data-pm": "pools" }, POOLS.map(([k, label]) => num(`odds.${k}`, `${label}, chance %`, { min: 0, max: 100 }))),
+      h("div", { class: "rank-range", "data-pm": "range" },
+        h("div", { class: "setting" }, h("span", {}, "Only songs ranked between (1 = most popular on VocaDB)"),
+          h("b", { id: "rank-label" })),
+        ...[["rankFrom", "From"], ["rankTo", "To"]].map(([k, label]) => h("label", { class: "range-row" }, h("span", {}, label),
+          h("input", { type: "range", min: 1, max: 1500, step: 1, "data-key": `filters.${k}`,
+            oninput: showRankLabel, onchange: () => isHost() && sendSettings() })))),
       h("h3", { class: "section-label" }, "Song filters"),
       h("div", { class: "settings-grid" }, FILTER_FIELDS.map(([k, label]) => num(`filters.${k}`, label, { min: 0 }))),
       h("div", { class: "vocalists", id: "vocalists" }),
@@ -524,6 +532,8 @@ function renderLobby() {
     input.disabled = !host;
   }
   for (const el of document.querySelectorAll("#lobby [data-only]")) el.hidden = el.dataset.only !== s.mode;
+  for (const el of document.querySelectorAll("#lobby [data-pm]")) el.hidden = el.dataset.pm !== (s.poolMode || "pools");
+  showRankLabel();
   for (const tab of document.querySelectorAll("#lobby .tab")) {
     const on = tab.dataset.mode === s.mode;
     tab.classList.toggle("on", on);
@@ -532,7 +542,7 @@ function renderLobby() {
   }
   $("#mode-blurb").textContent = {
     ladder: "Everyone plays every song. Highest total after the last song wins.",
-    royale: "Miss a song and you lose a life. If nobody gets it, nobody loses one. Last player standing wins.",
+    royale: "Miss a song and you lose a life, even if nobody got it. Last player standing wins; players knocked out together draw.",
     speed: "Every few songs, the lowest scorer loses a life, so answering fast matters. Last player standing wins.",
   }[s.mode];
   const picked = new Set(s.filters.vocalists || []);
@@ -553,7 +563,7 @@ function renderLobby() {
   const m = matchCount.key === matchKey(s) ? matchCount.n : null;
   $("#bank-note").textContent = !songList.length ? "The song bank looks empty. Run node scripts/setup.mjs (see the README)."
     : m == null ? `${fmt(songList.length)} songs in the bank.`
-      : m === 0 ? "No songs match these pools and filters. Loosen a filter or turn on another pool."
+      : m === 0 ? "No songs match these settings. Loosen a filter, widen the rank range or turn on another pool."
         : `${fmt(m)} of ${fmt(songList.length)} songs match these settings.`
           + (s.mode === "ladder" && m < s.rounds ? ` That's fewer than ${s.rounds} songs, so some will repeat.` : "");
   $("#bank-note").classList.toggle("form-error", m === 0);
@@ -568,23 +578,28 @@ function renderLobby() {
 // How many banked songs the lobby's pools and filters can pick from, asked from the server when they change.
 let matchCount = { key: null, n: null };
 let matchAsking = null;
-const matchKey = (s) => JSON.stringify([s.odds, s.filters]);
+const matchKey = (s) => JSON.stringify([s.poolMode, s.odds, s.filters]);
 function refreshMatchCount(s) {
   const key = matchKey(s);
   if (matchCount.key === key || matchAsking === key) return;
   matchAsking = key;
-  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ odds: s.odds, filters: s.filters }) })
+  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ poolMode: s.poolMode, odds: s.odds, filters: s.filters }) })
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => { if (data && matchAsking === key) { matchCount = { key, n: data.n }; if (state?.phase === "lobby") renderLobby(); } })
     .catch(() => {})
     .finally(() => { if (matchAsking === key) matchAsking = null; });
 }
 
+function showRankLabel() {
+  const [a, b] = ["rankFrom", "rankTo"].map((k) => Number($(`[data-key="filters.${k}"]`).value));
+  $("#rank-label").textContent = `#${fmt(Math.min(a, b))} to #${fmt(Math.max(a, b))}`;
+}
+
 function sendSettings() {
   const out = { odds: {}, filters: {} };
   for (const input of document.querySelectorAll("#lobby [data-key]")) {
     const [a, b] = input.dataset.key.split(".");
-    const v = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
+    const v = input.type === "checkbox" ? input.checked : ["number", "range"].includes(input.type) ? Number(input.value) : input.value;
     if (b) out[a][b] = v; else out[a] = v;
   }
   send({ t: "settings", settings: out });

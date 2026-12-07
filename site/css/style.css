@@ -159,6 +159,9 @@ dialog::backdrop { background: #0005; }
 .mode-box .tabs { margin-top: 0; }
 .tab-panel { display: grid; gap: 8px; background: var(--panel2); border: 1px solid var(--line); border-top: 0; padding: 8px 10px 10px; }
 .mode-blurb { margin: 0; }
+.rank-range { display: grid; gap: 4px; max-width: 560px; }
+.range-row { display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+.range-row input { width: 100%; accent-color: var(--accent); }
 .singer-add { max-width: 380px; }
 .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 

@@ -315,3 +315,10 @@ test("when the songs run out, they repeat without the same song twice in a row",
   const one = fakeRoom(SONGS.slice(0, 1));
   for (let i = 0; i < 3; i++) assert.ok(await one.game.pickSong());   // a one-song pool still works
 });
+
+test("a custom rank range replaces the pool mix", async () => {
+  const f = await twoPlayers({ poolMode: "range", filters: { rankFrom: 900, rankTo: 200 } });
+  assert.equal(f.game.settings.poolMode, "range");
+  assert.deepEqual([f.game.settings.filters.rankFrom, f.game.settings.filters.rankTo], [200, 900]);
+  assert.equal(f.game.pickPool(), "range");
+});

@@ -127,10 +127,10 @@ async function pruneRanks(request, env) {
 
 // Songs the lobby's pools and filters can pick from (each song once, even if it's in several pools).
 async function countMatching(request, env) {
-  const { odds = {}, filters = {} } = await readJson(request);
-  const pools = Object.keys(POOL_RANK).concat("random").filter((k) => Number(odds[k]) > 0);
+  const { odds = {}, filters = {}, poolMode } = await readJson(request);
+  const pools = poolMode === "range" ? ["range"] : Object.keys(POOL_RANK).concat("random").filter((k) => Number(odds[k]) > 0);
   if (!pools.length) return json({ n: 0 });
-  const parts = pools.map((k) => bankFilter(k, {}));
+  const parts = pools.map((k) => bankFilter(k, { rankFrom: filters.rankFrom, rankTo: filters.rankTo }));
   const extra = bankFilter("random", filters);   // just for the filter clauses (its first clause is the pool)
   const where = [`(${parts.map((x) => x.where.join(" AND ")).join(" OR ")})`, ...extra.where.slice(1)];
   const args = [...parts.flatMap((x) => x.args), ...extra.args];

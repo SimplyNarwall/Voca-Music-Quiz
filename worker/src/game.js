@@ -24,7 +24,8 @@ export const DEFAULT_SETTINGS = {
   rounds: 15,               // ladder only
   odds: { easy: 30, medium: 50, hard: 20, random: 0 },
   // Song filters, like AMQ's lobby sliders. Applied on top of the pools. 0 = no limit.
-  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [] },
+  poolMode: "pools",        // "pools" = the easy/medium/hard/random mix below; "range" = VocaDB rank rankFrom..rankTo
+  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [], rankFrom: 1, rankTo: 1500 },
   source: "nico",           // which upload to try first; the other is the backup
   startMin: 10,             // the clip starts somewhere between these points of the song, in %
   startMax: 60,
@@ -228,6 +229,7 @@ export class RoomGame {
     if (next.minPoints > next.maxPoints) next.minPoints = next.maxPoints;
     if (next.startMin > next.startMax) [next.startMin, next.startMax] = [next.startMax, next.startMin];
     if (MODES.includes(s.mode)) next.mode = s.mode;
+    if (["pools", "range"].includes(s.poolMode)) next.poolMode = s.poolMode;
     if (SOURCES.includes(s.source)) next.source = s.source;
     if (typeof s.blur === "boolean") next.blur = s.blur;
     if (["on", "off"].includes(s.comments)) next.comments = s.comments;
@@ -238,6 +240,9 @@ export class RoomGame {
       if (f.yearTo !== undefined) nf.yearTo = num(f.yearTo, 0, 2100);
       if (f.minScore !== undefined) nf.minScore = num(f.minScore, 0, 1e6);
       if (f.maxScore !== undefined) nf.maxScore = num(f.maxScore, 0, 1e6);
+      if (f.rankFrom !== undefined) nf.rankFrom = num(f.rankFrom, 1, 1500) || 1;
+      if (f.rankTo !== undefined) nf.rankTo = num(f.rankTo, 1, 1500) || 1500;
+      if (nf.rankFrom > nf.rankTo) [nf.rankFrom, nf.rankTo] = [nf.rankTo, nf.rankFrom];
       if (Array.isArray(f.vocalists)) nf.vocalists = [...new Set(f.vocalists.map((v) => clean(v, 40)).filter(Boolean))].slice(0, 20);
       next.filters = nf;
     }
@@ -302,7 +307,8 @@ export class RoomGame {
   // One unplayed song from the pool mix (falls back to other pools, then allows repeats).
   async pickSong() {
     const pool = this.pickPool();
-    const order = [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
+    // A rank range is exact: no falling back to other pools.
+    const order = pool === "range" ? ["range"] : [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
     // Everything that matches has been played: start over, but keep the most recent half off-limits so
     // repeats come back least-recently-played first and never twice in a row.
     const recent = () => { const n = Math.floor(this.used.size / 2); return n ? [...this.used].slice(-n) : []; };
@@ -456,6 +462,7 @@ export class RoomGame {
   }
 
   pickPool() {
+    if (this.settings.poolMode === "range") return "range";
     const o = this.settings.odds;
     const total = POOLS.reduce((a, k) => a + (o[k] || 0), 0);
     let x = this.random() * total;

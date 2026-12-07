@@ -85,6 +85,11 @@ export function bankFilter(pool, filters = {}) {
   const where = [];
   const args = [];
   if (pool === "random") where.push("sample = 1");
+  else if (pool === "range") {
+    // A custom slice of the ranked songs, e.g. VocaDB's #200 to #800.
+    where.push("rank IS NOT NULL AND rank BETWEEN ? AND ?");
+    args.push(Number(filters?.rankFrom) || 1, Number(filters?.rankTo) || POOL_RANK.hard);
+  }
   else { where.push("rank IS NOT NULL AND rank <= ?"); args.push(POOL_RANK[pool] || POOL_RANK.medium); }
   const f = filters || {};
   if (f.yearFrom) { where.push("year >= ?"); args.push(f.yearFrom); }
