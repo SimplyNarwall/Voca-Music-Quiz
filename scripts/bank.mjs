@@ -66,6 +66,8 @@ export function song(item, rank = null, sample = false) {
     artist: item.artistString, producers: who("Producer"), vocalists: who("Vocalist"),
     published: (item.publishDate || "").slice(0, 10) || null,
     lengthSeconds: item.lengthSeconds || 0, score: item.ratingScore || 0,
+    // VocaDB's rating score = 3 per favorite + 2 per like, so likes can be worked out from the two.
+    favorites: item.favoritedTimes || 0,
     media,
   };
 }

@@ -294,6 +294,7 @@ function render() {
   tick();
 }
 
+let endArmedUntil = 0;
 function renderRoombar() {
   const s = state.settings, r = state.round;
   const link = `${location.origin}${location.pathname}?room=${state.code}`;
@@ -304,14 +305,24 @@ function renderRoombar() {
   const where = !r || state.phase === "lobby" ? "Lobby"
     : state.phase === "over" ? "Game over"
       : s.mode === "ladder" ? `Song ${r.number} of ${s.rounds}`
-        : `Song ${r.number} · ${elimIn <= 0 ? "elimination after this song" : `elimination in ${elimIn}`}`;
+        : s.mode === "speed" ? `Song ${r.number} · ${elimIn <= 0 ? "elimination after this song" : `elimination in ${elimIn}`}`
+          : `Song ${r.number}`;
+  // The host can stop a game early. Two clicks, so a stray click doesn't end it.
+  const endBtn = isHost() && !["lobby", "over"].includes(state.phase)
+    ? h("button", { class: "btn small", onclick: () => {
+      if (Date.now() < endArmedUntil) { endArmedUntil = 0; send({ t: "lobby" }); return; }
+      endArmedUntil = Date.now() + 4000;
+      renderRoombar();
+      setTimeout(() => state && renderRoombar(), 4100);
+    } }, Date.now() < endArmedUntil ? "Click again to end the game" : "End game") : null;
   $("#roombar").replaceChildren(
     h("div", {}, h("span", { class: "muted small" }, "Room "), h("b", { class: "room-code" }, state.code)),
     h("div", { class: "muted small" }, mode, " · ", where),
     state.phase === "round" ? h("div", { class: "worth" }, h("b", { id: "points-now" }, ""), h("span", { class: "muted small" }, " pts now")) : h("span"),
-    h("button", { class: "btn small", onclick: async () => {
-      try { await navigator.clipboard.writeText(link); toast("Invite link copied"); } catch { toast(link); }
-    } }, "Copy invite link"));
+    h("div", { class: "row" }, endBtn,
+      h("button", { class: "btn small", onclick: async () => {
+        try { await navigator.clipboard.writeText(link); toast("Invite link copied"); } catch { toast(link); }
+      } }, "Copy invite link")));
 }
 
 // The players row, AMQ-style: a card per player with an answer bubble above it.
@@ -423,6 +434,7 @@ const NUM_FIELDS = [
   ["maxPoints", "Points at the start"],
   ["minPoints", "Points at the end"],
   ["hintStep", "Points lost once the release date shows"],
+  ["videoStep", "Points lost once the blurred video shows"],
   ["orderStep", "Points lost per earlier correct guess"],
   ["wrongStep", "Points lost per wrong guess (from that song)"],
   ["breakSeconds", "Break between songs (seconds)"],
@@ -537,13 +549,35 @@ function renderLobby() {
   const dl = $("#singer-list");
   if (dl.dataset.n !== String(all.length)) { dl.dataset.n = all.length; dl.replaceChildren(...all.map((v) => h("option", { value: v }))); }
   $("#singer-add").hidden = !host || all.length <= 24;
-  $("#bank-note").textContent = songList.length ? `${fmt(songList.length)} songs in the bank.` : "The song bank looks empty. Run node scripts/setup.mjs (see the README).";
+  refreshMatchCount(s);
+  const m = matchCount.key === matchKey(s) ? matchCount.n : null;
+  $("#bank-note").textContent = !songList.length ? "The song bank looks empty. Run node scripts/setup.mjs (see the README)."
+    : m == null ? `${fmt(songList.length)} songs in the bank.`
+      : m === 0 ? "No songs match these pools and filters. Loosen a filter or turn on another pool."
+        : `${fmt(m)} of ${fmt(songList.length)} songs match these settings.`
+          + (s.mode === "ladder" && m < s.rounds ? ` That's fewer than ${s.rounds} songs, so some will repeat.` : "");
+  $("#bank-note").classList.toggle("form-error", m === 0);
   const seated = state.players.filter((p) => p.role === "player" && p.connected).length;
   const need = s.mode === "ladder" ? 1 : 2;
   $("#lobby-actions").replaceChildren(host
-    ? h("button", { class: "btn primary", disabled: seated < need, onclick: () => send({ t: "start" }) },
-      seated < need ? `Waiting for at least ${need} players` : `Start (${seated} ${seated === 1 ? "player" : "players"})`)
+    ? h("button", { class: "btn primary", disabled: seated < need || m === 0, onclick: () => send({ t: "start" }) },
+      seated < need ? `Waiting for at least ${need} players` : m === 0 ? "No songs to play" : `Start (${seated} ${seated === 1 ? "player" : "players"})`)
     : h("p", { class: "muted" }, "Waiting for the host to start."));
+}
+
+// How many banked songs the lobby's pools and filters can pick from, asked from the server when they change.
+let matchCount = { key: null, n: null };
+let matchAsking = null;
+const matchKey = (s) => JSON.stringify([s.odds, s.filters]);
+function refreshMatchCount(s) {
+  const key = matchKey(s);
+  if (matchCount.key === key || matchAsking === key) return;
+  matchAsking = key;
+  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ odds: s.odds, filters: s.filters }) })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => { if (data && matchAsking === key) { matchCount = { key, n: data.n }; if (state?.phase === "lobby") renderLobby(); } })
+    .catch(() => {})
+    .finally(() => { if (matchAsking === key) matchAsking = null; });
 }
 
 function sendSettings() {
@@ -636,6 +670,18 @@ function makePicker() {
       h("button", { class: "btn small", id: "skip-btn", onclick: () => send({ t: "skip" }) }, "Vote to skip")));
 }
 
+// VocaDB's numbers for the song: popularity rank, favorites, likes (score = 3 per favorite + 2 per like), score.
+function songFacts(a) {
+  const facts = [a.rank ? `#${fmt(a.rank)} most popular on VocaDB` : "Outside VocaDB's top 1,500"];
+  if (a.favorites != null) {
+    facts.push(`❤ ${fmt(a.favorites)} favorites`);
+    const likes = Math.max(0, Math.round((a.score - 3 * a.favorites) / 2));
+    facts.push(`👍 ${fmt(likes)} likes`);
+  }
+  if (a.score) facts.push(`rating score ${fmt(a.score)}`);
+  return h("div", { class: "song-facts" }, facts.join(" · "));
+}
+
 function renderAnswer() {
   const box = $("#answer");
   const r = state.round;
@@ -655,6 +701,7 @@ function renderAnswer() {
     h("h2", { class: "answer-title" }, a.title),
     other ? h("div", { class: "muted" }, other) : null,
     h("div", {}, [a.producers.length ? `by ${a.producers.join(", ")}` : a.artist, a.vocalists.length ? `feat. ${a.vocalists.join(", ")}` : null, a.published ? a.published.slice(0, 4) : null].filter(Boolean).join(" · ")),
+    songFacts(a),
     a.stats?.tries ? h("div", { class: "solve-rate" },
       h("b", {}, `${Math.round((100 * a.stats.solves) / a.stats.tries)}%`),
       ` of players have gotten this one (${fmt(a.stats.solves)} of ${fmt(a.stats.tries)}, over ${fmt(a.stats.plays)} ${a.stats.plays === 1 ? "game" : "games"})`) : null,
@@ -702,7 +749,9 @@ function tick() {
     const pts = $("#points-now");
     if (pts) {
       const before = state.players.filter((p) => p.alive && p.correct).length;
-      const base = Math.max(s.minPoints, Math.round(s.minPoints + (s.maxPoints - s.minPoints) * frac - s.hintStep * r.revealed.length - s.orderStep * before));
+      const videoOn = s.blur && 1 - frac >= s.blurFrom / 100;
+      const base = Math.max(s.minPoints, Math.round(s.minPoints + (s.maxPoints - s.minPoints) * frac - s.hintStep * r.revealed.length
+        - s.orderStep * before - (videoOn ? s.videoStep || 0 : 0)));
       pts.textContent = fmt(Math.max(0, base - (s.wrongStep || 0) * (me()?.wrong?.length || 0)));   // what your answer is worth now
     }
     const lock = $("#lockout");

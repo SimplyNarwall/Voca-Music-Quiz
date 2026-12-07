@@ -74,8 +74,8 @@ test("points fall over time and step down per hint; correct answer ends the roun
   await f.advance(30_000 * 0.6);   // the release date hint shown, 60% of the time gone
   f.game.message(2, { t: "guess", id: 1, name: "Song 1" });
   const bo = f.game.players.get("b");
-  // 100 + 900 * 0.4 - 1 hint * 100 - 1 earlier correct * 50 = 310
-  assert.equal(bo.r.points, 310);
+  // 100 + 900 * 0.4 - 1 hint * 100 - video shown * 100 - 1 earlier correct * 50 = 210
+  assert.equal(bo.r.points, 210);
   assert.equal(f.game.phase, "break");
   assert.equal(f.last(1).round.answer.title, "Song 1");
 });
@@ -177,7 +177,7 @@ test("if the buffered next song won't play for anyone, another one is picked dur
   assert.notDeepEqual(second.media, first.media);
 });
 
-test("battle royale: a missed song costs a life, and nobody loses one if everyone missed", async () => {
+test("battle royale: a missed song costs a life, even if everyone missed", async () => {
   const f = await twoPlayers({ mode: "royale", lives: 2 });
   const round = async (guessers) => {
     f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
@@ -187,15 +187,11 @@ test("battle royale: a missed song costs a life, and nobody loses one if everyon
     await f.flush();
   };
   assert.equal(f.game.players.get("a").lives, 2);
-  await round([]);                       // both miss: no change
-  assert.equal(f.game.players.get("a").lives, 2);
-  assert.equal(f.game.players.get("b").lives, 2);
-  await f.advance(12_000); await f.flush();
-  await round([2]);                      // Ann misses
+  await round([]);                       // both miss: both lose one
   assert.equal(f.game.players.get("a").lives, 1);
-  assert.equal(f.game.players.get("b").lives, 2);
+  assert.equal(f.game.players.get("b").lives, 1);
   await f.advance(12_000); await f.flush();
-  await round([2]);                      // Ann misses again: out
+  await round([2]);                      // Ann misses: out
   assert.equal(f.game.phase, "over");
   assert.equal(f.game.players.get("a").alive, false);
   assert.equal(f.game.players.get("b").place, 1);
@@ -225,35 +221,8 @@ test("a clip nobody can play is recorded as a failure, not a try", async () => {
   assert.deepEqual(saved, []);
 });
 
-test("if players load different uploads, everyone switches to the one most have (ties: NicoNico)", async () => {
-  const f = await twoPlayers();
-  f.game.message(1, { t: "loaded", ok: true, idx: 0 });   // Ann: NicoNico
-  f.game.message(2, { t: "loaded", ok: true, idx: 1 });   // Bo: YouTube
-  assert.equal(f.game.phase, "loading");
-  assert.equal(f.last(1).round.useIdx, 0);
-  f.game.message(2, { t: "loaded", ok: true, idx: 1 });   // a late, stale report is ignored
-  assert.equal(f.game.phase, "loading");
-  f.game.message(2, { t: "loaded", ok: true, idx: 1, forced: true });   // Bo can't play NicoNico: stays on YouTube
-  assert.equal(f.game.phase, "round");
-});
 
-test("the break's preload results decide the upload before the round starts", async () => {
-  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
-  await playToBreak(f);
-  const next = f.last(1).round.next;
-  f.game.message(1, { t: "preloaded", key: next.key, ok: true, idx: 0 });
-  f.game.message(2, { t: "preloaded", key: next.key, ok: true, idx: 1 });
-  await f.advance(12_000);
-  assert.equal(f.game.phase, "loading");
-  assert.equal(f.last(1).round.useIdx, 0);
-});
 
-test("a background tab's NicoNico failure doesn't push the room to YouTube", async () => {
-  const f = await twoPlayers();
-  f.game.message(1, { t: "loaded", ok: true, idx: 0 });
-  f.game.message(2, { t: "loaded", ok: true, idx: 1, hidden: true });
-  assert.equal(f.last(1).round.useIdx, 0);
-});
 
 test("only background tabs failing doesn't swap the song", async () => {
   const f = await twoPlayers();
@@ -294,4 +263,40 @@ test("joins, disconnects and reconnects show up in the chat", async () => {
   f.game.message(4, { t: "join", playerId: "b", name: "Bo" });   // a quick reload says nothing
   await f.advance(5_000);
   assert.equal(f.game.chat.length, 4);
+});
+
+test("battle royale: everyone knocked out together is a draw", async () => {
+  const f = await twoPlayers({ mode: "royale", lives: 1 });
+  f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+  await f.advance(1200 + 31_000);
+  assert.equal(f.game.phase, "over");
+  assert.equal(f.game.players.get("a").place, 1);
+  assert.equal(f.game.players.get("b").place, 1);
+  assert.ok(f.game.chat.some((c) => c.text.startsWith("Draw!")));
+});
+
+test("the host can end a game early and go back to the lobby", async () => {
+  const f = await twoPlayers();
+  f.game.message(2, { t: "lobby" });            // not the host: ignored
+  assert.equal(f.game.phase, "loading");
+  f.game.message(1, { t: "lobby" });
+  assert.equal(f.game.phase, "lobby");
+  await f.advance(60_000);
+  assert.equal(f.game.phase, "lobby");          // no leftover timers restart it
+});
+
+test("players on different uploads aren't made to switch", async () => {
+  const f = await twoPlayers();
+  f.game.message(1, { t: "loaded", ok: true, idx: 0 });
+  f.game.message(2, { t: "loaded", ok: true, idx: 1 });
+  assert.equal(f.game.phase, "round");
+});
+
+test("points step down when the blurred video appears", async () => {
+  const f = await twoPlayers({ mode: "ladder", blurFrom: 50, videoStep: 100, hintStep: 0, minPoints: 0, maxPoints: 1000 });
+  f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+  await f.advance(1200 + 14_000);                 // 14 of 30 s: no video yet
+  const before = f.game.pointsNow();
+  await f.advance(1_000);                         // 15 s: video appears
+  assert.equal(before - f.game.pointsNow(), Math.round(1000 / 30) + 100);
 });

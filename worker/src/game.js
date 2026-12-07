@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   minPoints: 100,
   hintStep: 100,            // each hint shown takes this much off a correct answer
   orderStep: 50,            // each earlier correct guess this round takes this much off
+  videoStep: 100,           // taken off once the blurred video appears (if the video hint is on)
   wrongStep: 150,           // each of your wrong guesses this song makes your right answer worth this much less (to 0)
   guessLimit: 0,            // 0 = unlimited
   lockoutSeconds: 1,
@@ -48,7 +49,7 @@ export const DEFAULT_SETTINGS = {
 
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
-  hintStep: [0, 1000], orderStep: [0, 1000], wrongStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
+  hintStep: [0, 1000], orderStep: [0, 1000], wrongStep: [0, 1000], videoStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
   roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
 };
 
@@ -63,7 +64,10 @@ const LOAD_TIMEOUT_MS = 10_000;     // don't wait longer than this for slow play
 const MAX_SWAPS = 3;                // if nobody can play a clip, try this many other songs
 const HOST_GRACE_MS = 15_000;
 const LOBBY_GHOST_MS = 30_000;
-const DISCONNECT_NOTICE_MS = 3_000;   // wait this long before saying someone disconnected
+const DISCONNECT_NOTICE_MS = 3_000;
+// true = make everyone switch to the upload most players loaded (fairer, but slower to start). Off: each player
+// plays the first upload that works for them, NicoNico first.
+const SHARE_UPLOAD = false;   // wait this long before saying someone disconnected
 const EMPTY_CLOSE_MS = 60_000;
 const DOUBLE_ELIMINATION_AT = 6;
 const CHAT_KEEP = 80;
@@ -86,6 +90,7 @@ export class RoomGame {
     this.roundsSinceElimination = 0;
     this.used = new Set();
     this.next = null;            // the song everyone buffers during the break
+    this.gameNumber = 0;         // bumped when a game ends, so a song lookup still in flight is dropped
     this.nextToken = 0;
     this.chat = [];
     this.lastEliminated = [];
@@ -271,14 +276,19 @@ export class RoomGame {
     }
   }
 
+  // The host can end a game any time and take everyone back to the lobby.
   onBackToLobby(p) {
-    if (p.id !== this.hostId || this.phase !== "over") return;
-    this.backToLobby();
+    if (p.id !== this.hostId || this.phase === "lobby") return;
+    if (this.phase !== "over") this.system(`${p.name} (host) ended the game`);
+    this.backToLobby(true);
   }
 
-  backToLobby() {
-    if (this.phase !== "over") return;
+  backToLobby(force = false) {
+    if (this.phase !== "over" && !force) return;
     this.clearTimer("toLobby");
+    this.clearRoundTimers();
+    this.pausedFrom = null;
+    this.gameNumber++;
     this.phase = "lobby";
     this.round = null;
     this.next = null;
@@ -311,9 +321,10 @@ export class RoomGame {
     this.next = null;
     if (next) return this.prepareRound(next.song, next.pool, next.swaps, next);
     this.loadingSong = true;
+    const game = this.gameNumber;
     try {
       const picked = await this.pickSong();
-      if (this.closed) return;
+      if (this.closed || game !== this.gameNumber) return;   // closed, or the host ended the game meanwhile
       if (this.phase === "paused") { this.pausedFrom = "break"; return; }
       if (!picked) {
         this.phase = "lobby";
@@ -363,11 +374,7 @@ export class RoomGame {
   prepareRound(song, pool, swaps = 0, clip = this.clipFor(song)) {
     const { media, offset } = clip;
     // Everyone plays the same upload (NicoNico and YouTube copies can differ in length and intro).
-    // If the break's preload showed players on different uploads, everyone uses the one most of them have.
-    const results = clip.results ? [...clip.results.values()] : [];
-    const pre = trusted(results).map((x) => x.idx).filter((i) => i >= 0);
-    const all = results.map((x) => x.idx).filter((i) => i >= 0);
-    const useIdx = pre.length && new Set(all).size > 1 ? commonest(pre) : null;
+    const useIdx = null;   // each player plays the first upload that works for them (see SHARE_UPLOAD)
     this.round = {
       number: this.roundNumber + 1, pool, song, media, offset, swaps, useIdx,
       hints: HINTS.filter((h) => hintValue(song, h.key) !== null).map((h) => h.key),
@@ -408,7 +415,7 @@ export class RoomGame {
     const r = this.round;
     const used = trusted(active.map((p) => p.r)).filter((x) => x.mediaOk).map((x) => x.idx);
     const all = active.filter((p) => p.r.mediaOk).map((p) => p.r.idx);
-    if (r.useIdx == null && used.length && new Set(all).size > 1) {
+    if (SHARE_UPLOAD && r.useIdx == null && used.length && new Set(all).size > 1) {
       r.useIdx = commonest(used);
       for (const p of active) if (p.r.mediaOk && p.r.idx !== r.useIdx) p.r.loaded = false;
       return this.broadcast();
@@ -466,7 +473,9 @@ export class RoomGame {
     const now = this.io.now();
     const left = Math.min(1, Math.max(0, r.endsAt - now) / (roundSeconds * 1000));
     const before = this.living().filter((p) => p.r && p.r.correct).length;
-    const base = minPoints + (maxPoints - minPoints) * left - (hintStep || 0) * r.revealed.length - (orderStep || 0) * before;
+    const videoShown = this.settings.blur && 1 - left >= this.settings.blurFrom / 100;
+    const base = minPoints + (maxPoints - minPoints) * left - (hintStep || 0) * r.revealed.length - (orderStep || 0) * before
+      - (videoShown ? this.settings.videoStep || 0 : 0);
     return Math.max(minPoints, Math.round(base));
   }
 
@@ -560,6 +569,11 @@ export class RoomGame {
       const alive = this.living();
       if (alive.length <= 1) {
         if (alive[0]) { alive[0].place = 1; this.system(`${alive[0].name} wins!`); }
+        else {
+          // The last players were knocked out together: they share first place.
+          const tied = [...this.players.values()].filter((p) => p.place === 1).map((p) => p.name);
+          if (tied.length) this.system(`Draw! ${tied.join(" and ")} went out together`);
+        }
         over = true;
       }
     } else if (r.number >= this.settings.rounds) {
@@ -600,13 +614,13 @@ export class RoomGame {
     if (tries) this.io.recordResult?.(r.song.id, { tries, solves });
   }
 
-  // Battle royale (AMQ style): everyone still in who didn't get this song loses a life.
-  // If nobody got it, nobody loses one.
+  // Battle royale (AMQ style): everyone still in who didn't get this song loses a life, even if nobody got it.
+  // If that knocks out everyone left, it's a draw.
   missLosesLife() {
     const alive = this.living();
     const missed = alive.filter((p) => !p.r?.correct);
     if (!missed.length) return;
-    if (missed.length === alive.length) { this.system("Nobody got that one, so nobody loses a life"); return; }
+    if (missed.length === alive.length) this.system("Nobody got that one, so everyone loses a life");
     this.takeLives(alive, missed);
   }
 
@@ -794,5 +808,8 @@ export function answerOf(s) {
     id: s.id, title: s.title, original: s.original || null, romaji: s.romaji || null,
     artist: s.artist || null, producers: s.producers || [], vocalists: s.vocalists || [],
     published: s.published || null,
+    // VocaDB numbers for the reveal. rank = place among originals by rating (null outside the top 1500).
+    rank: Number.isInteger(s.rank) ? s.rank : null, score: s.score || 0,
+    favorites: Number.isInteger(s.favorites) ? s.favorites : null,
   };
 }

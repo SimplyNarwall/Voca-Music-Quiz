@@ -5,11 +5,12 @@
 //   GET  /api/room/CODE         WebSocket into the room (the Room Durable Object)
 //   GET  /api/songs             the guess dropdown: one entry per banked song
 //   POST /api/bank/upload       (Authorization: Bearer ADMIN_TOKEN) { songs: [...] }  add or replace songs
+//   POST /api/bank/count        {odds, filters} -> {n}: how many songs the lobby settings can pick from
 //   GET  /api/bank/status       (Authorization: Bearer ADMIN_TOKEN) songs per pool
 //   POST /api/bank/prune-ranks  (Authorization: Bearer ADMIN_TOKEN) {before}: unrank songs not in the latest top list
 
 export { Room } from "./room.js";
-import { POOL_RANK, MAX_FAIL_STREAK } from "./room.js";
+import { POOL_RANK, MAX_FAIL_STREAK, bankFilter } from "./room.js";
 
 const ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";   // no I or O
 
@@ -30,6 +31,7 @@ export default {
       if (url.pathname === "/api/songs" && request.method === "GET") return await songList(env);
       if (url.pathname === "/api/bank/upload" && request.method === "POST") return await uploadBank(request, env);
       if (url.pathname === "/api/bank/status" && request.method === "GET") return await bankStatus(request, env);
+      if (url.pathname === "/api/bank/count" && request.method === "POST") return await countMatching(request, env);
       if (url.pathname === "/api/bank/prune-ranks" && request.method === "POST") return await pruneRanks(request, env);
       return json({ error: "not found" }, 404);
     } catch (err) {
@@ -121,6 +123,19 @@ async function pruneRanks(request, env) {
   if (typeof before !== "string" || !before) throw fail("before is required");
   const res = await env.DB.prepare("UPDATE bank SET rank = NULL WHERE rank IS NOT NULL AND banked_at < ?").bind(before).run();
   return json({ ok: true, unranked: res.meta?.changes ?? 0 });
+}
+
+// Songs the lobby's pools and filters can pick from (each song once, even if it's in several pools).
+async function countMatching(request, env) {
+  const { odds = {}, filters = {} } = await readJson(request);
+  const pools = Object.keys(POOL_RANK).concat("random").filter((k) => Number(odds[k]) > 0);
+  if (!pools.length) return json({ n: 0 });
+  const parts = pools.map((k) => bankFilter(k, {}));
+  const extra = bankFilter("random", filters);   // just for the filter clauses (its first clause is the pool)
+  const where = [`(${parts.map((x) => x.where.join(" AND ")).join(" OR ")})`, ...extra.where.slice(1)];
+  const args = [...parts.flatMap((x) => x.args), ...extra.args];
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM bank WHERE ${where.join(" AND ")}`).bind(...args).first();
+  return json({ n: row.n }, 200, { "Cache-Control": "no-store" });
 }
 
 async function bankStatus(request, env) {
