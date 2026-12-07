@@ -14,7 +14,27 @@ const NICO = "https://embed.nicovideo.jp";
 const LOAD_TIMEOUT_MS = 7_000;    // per upload; the server starts the round after 10 s regardless
 const SEEK_GRACE_MS = 2_000;     // after seeking, call it ready even if the position report is slow
 const debug = new URLSearchParams(location.search).has("debug");
-const log = (...a) => { if (debug) console.log("[player]", ...a); };
+// With ?debug, player events are logged to the console and kept for a "Copy debug log" button (bottom right).
+const debugLines = [];
+const log = (...a) => {
+  if (!debug) return;
+  console.log("[player]", ...a);
+  debugLines.push(`${new Date().toISOString().slice(11, 19)} ${a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")}`);
+  if (debugLines.length > 400) debugLines.shift();
+};
+window.vqDebug = log;
+if (debug) {
+  const btn = document.createElement("button");
+  btn.textContent = "Copy debug log";
+  btn.className = "btn small";
+  btn.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:50";
+  btn.onclick = async () => {
+    try { await navigator.clipboard.writeText(debugLines.join("\n")); btn.textContent = `Copied ${debugLines.length} lines`; }
+    catch { btn.textContent = "Copy failed"; }
+    setTimeout(() => { btn.textContent = "Copy debug log"; }, 2500);
+  };
+  document.body.append(btn);
+}
 let nicoPlayerSeq = 0;          // shared, so two players on the page never answer each other's messages
 let ytApi = null;               // YouTube's script loads once for the whole page
 function loadYTApi() {
