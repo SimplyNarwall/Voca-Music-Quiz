@@ -11,9 +11,22 @@
 // playerMetadataChange {currentTime: ms}, error. Add ?debug to the page address to log every event.
 
 const NICO = "https://embed.nicovideo.jp";
-const LOAD_TIMEOUT_MS = 12_000;
+const LOAD_TIMEOUT_MS = 6_000;    // per upload; the server starts the round after 8 s regardless
+const SEEK_GRACE_MS = 2_000;     // after seeking, call it ready even if the position report is slow
 const debug = new URLSearchParams(location.search).has("debug");
 const log = (...a) => { if (debug) console.log("[player]", ...a); };
+let nicoPlayerSeq = 0;          // shared, so two players on the page never answer each other's messages
+let ytApi = null;               // YouTube's script loads once for the whole page
+function loadYTApi() {
+  ytApi ??= new Promise((resolve, reject) => {
+    window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.onerror = () => { ytApi = null; s.remove(); reject(new Error("YouTube script blocked")); };
+    document.head.append(s);
+  });
+  return ytApi;
+}
 
 export class ClipPlayer {
   constructor(box) {
@@ -24,7 +37,6 @@ export class ClipPlayer {
     this.ytReady = null;
     this.volume = 0.6;
     this.loadToken = 0;
-    this.nicoPlayerId = 0;
     window.addEventListener("message", (e) => this.onNico(e));
   }
 
@@ -52,6 +64,7 @@ export class ClipPlayer {
       this.nicoSend("mute", { mute: false });
       this.nicoSend("volumeChange", { volume });
       this.nicoSend("play");
+      if (this.nico?.needSeek) { this.nicoSend("seek", { time: this.nico.needSeek * 1000 }); this.nico.needSeek = 0; }
     } else if (this.yt) {
       this.yt.unMute();
       this.yt.setVolume(Math.round(volume * 100));
@@ -82,7 +95,7 @@ export class ClipPlayer {
   // ------------------------------------------------------------- NicoNico --
   loadNico(id, offset, token) {
     return new Promise((resolve, reject) => {
-      const playerId = String(++this.nicoPlayerId);
+      const playerId = String(++nicoPlayerSeq);
       const frame = document.createElement("iframe");
       frame.allow = "autoplay; fullscreen";
       frame.className = "clip-frame";
@@ -118,8 +131,11 @@ export class ClipPlayer {
       this.nicoSend("play");
     } else if (m.eventName === "playerStatusChange" && m.data?.playerStatus === 2 && !this.nico.seeked) {
       this.nico.seeked = true;
-      if (p.offset > 0) this.nicoSend("seek", { time: p.offset * 1000 });
-      else { this.nicoSend("pause"); p.done(true); }
+      if (p.offset > 0) {
+        this.nicoSend("seek", { time: p.offset * 1000 });
+        // Some videos report their position late; don't hold everyone up for it. play() seeks again.
+        setTimeout(() => { if (this.nico?.pending === p) { this.nicoSend("pause"); this.nico.needSeek = p.offset; p.done(true); } }, SEEK_GRACE_MS);
+      } else { this.nicoSend("pause"); p.done(true); }
     } else if (m.eventName === "playerMetadataChange" && this.nico.seeked && p.offset > 0
       && m.data?.currentTime >= p.offset * 1000 - 1500) {
       this.nicoSend("pause");
@@ -131,30 +147,32 @@ export class ClipPlayer {
 
   // -------------------------------------------------------------- YouTube --
   ensureYT() {
-    if (this.ytReady) return this.ytReady;
-    this.ytReady = new Promise((resolve) => {
-      window.onYouTubeIframeAPIReady = () => {
-        const holder = document.createElement("div");
-        holder.id = "yt-holder";
-        this.box.append(holder);
-        this.yt = new YT.Player("yt-holder", {
-          playerVars: { controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3 },
-          events: {
-            onReady: () => resolve(this.yt),
-            onStateChange: (e) => this.ytWaiter?.(e.data),
-            onError: (e) => this.ytWaiter?.(`error ${e.data}`),
-          },
-        });
-      };
-      const s = document.createElement("script");
-      s.src = "https://www.youtube.com/iframe_api";
-      document.head.append(s);
-    });
+    if (!this.ytReady) {
+      this.ytReady = this.makeYT();
+      this.ytReady.catch(() => { this.ytReady = null; });   // try again next time
+    }
     return this.ytReady;
   }
 
+  makeYT() {
+    return loadYTApi().then((YT) => new Promise((resolve) => {
+      const holder = document.createElement("div");
+      holder.className = "yt-holder";
+      this.box.append(holder);
+      this.yt = new YT.Player(holder, {
+        playerVars: { controls: 0, disablekb: 1, rel: 0, playsinline: 1, iv_load_policy: 3 },
+        events: {
+          onReady: () => resolve(this.yt),
+          onStateChange: (e) => this.ytWaiter?.(e.data),
+          onError: (e) => this.ytWaiter?.(`error ${e.data}`),
+        },
+      });
+    }));
+  }
+
   async loadYT(id, offset, token) {
-    const yt = await this.ensureYT();
+    const yt = await Promise.race([this.ensureYT(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("YouTube player didn't start")), LOAD_TIMEOUT_MS))]);
     if (token !== this.loadToken) return false;
     this.box.dataset.svc = "yt";
     return new Promise((resolve, reject) => {

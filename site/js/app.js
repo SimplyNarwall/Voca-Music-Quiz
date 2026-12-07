@@ -55,7 +55,10 @@ let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
 let playing = false;
-let player = null;
+let player = null;            // the clip on screen
+let pre = null;               // a hidden second player that buffers the next song during the break
+let preKey = null, preLoad = null;
+const clipKey = (media, offset) => `${media.map((m) => `${m.svc}:${m.id}`).join(",")}@${offset}`;
 
 const serverNow = () => Date.now() + clockOffset;
 const me = () => state?.players.find((p) => p.id === myId());
@@ -67,6 +70,13 @@ $("#volume").addEventListener("input", () => {
   try { localStorage.setItem("vmq:volume", $("#volume").value); } catch { /* storage off */ }
   player?.setVolume(volume());
 });
+
+let songsLoading = null;
+let pickerShow = null;        // re-runs the open dropdown's search once the song list arrives
+function refreshSongs() {
+  songsLoading ??= loadSongs().finally(() => { songsLoading = null; pickerShow?.(); });
+  return songsLoading;
+}
 
 async function loadSongs() {
   try {
@@ -81,6 +91,7 @@ function showLanding(message = "") {
   leaving = true;
   if (ws) { try { ws.close(); } catch { /* closed */ } ws = null; }
   player?.stop();
+  pre?.stop();
   state = null; lobbyBuilt = false; guessKey = null; mediaKey = null;
   document.body.dataset.view = "landing";
   const name = h("input", { type: "text", id: "name-input", maxlength: 20, placeholder: "Your name", value: savedName(), autocomplete: "off" });
@@ -131,6 +142,7 @@ function enterRoom(c) {
   history.replaceState(null, "", `?room=${code}${extra}`);
   leaving = false;
   retries = 0;
+  if (!songList.length) refreshSongs();
   buildRoomShell();
   connect();
 }
@@ -198,7 +210,11 @@ function buildRoomShell() {
           if (text) send({ t: "chat", text });
           chatInput.value = "";
         } }, chatInput, h("button", { class: "btn" }, "Send")))));
-  player = new ClipPlayer($("#media"));
+  const slots = [h("div", { class: "slot" }), h("div", { class: "slot off" })];
+  $("#media").replaceChildren(...slots);
+  player = new ClipPlayer(slots[0]);
+  pre = new ClipPlayer(slots[1]);
+  preKey = null; preLoad = null;
 }
 
 function addChat(entry) {
@@ -278,20 +294,48 @@ function renderPlayers() {
 // break/over: keep playing, unblurred; lobby: stop.
 function syncMedia() {
   const r = state.round;
-  if (!r || state.phase === "lobby") { if (mediaKey) { player.stop(); mediaKey = null; playing = false; } return; }
-  const key = `${r.number}:${r.media.map((m) => m.id).join(",")}:${r.offset}`;
+  const dropPre = () => { pre.stop(); preKey = null; preLoad = null; };
+  if (!r || state.phase === "lobby") { if (mediaKey) { player.stop(); mediaKey = null; playing = false; } dropPre(); return; }
+  const comments = state.settings.comments !== "off";
+  // Break: buffer the next song (muted, paused) while this one's answer shows. NicoNico first, then YouTube;
+  // the server picks another song if it won't play for anyone.
+  if (state.phase === "break" && r.next) {
+    const key = clipKey(r.next.media, r.next.offset);
+    if (key !== preKey) {
+      preKey = key;
+      pre.comments = comments;
+      const serverKey = r.next.key;
+      preLoad = pre.load(r.next.media, r.next.offset);
+      preLoad.then((ok) => { if (preKey === key) send({ t: "preloaded", key: serverKey, ok }); });
+    }
+  }
+  const key = `${r.number}:${clipKey(r.media, r.offset)}`;
   if (state.phase === "loading" && key !== mediaKey) {
     mediaKey = key;
     mediaOk = false;
     playing = false;
-    player.comments = state.settings.comments !== "off";
-    player.load(r.media, r.offset).then((ok) => {
+    let ready;
+    if (preLoad && preKey === clipKey(r.media, r.offset)) {
+      // Already buffered: swap the hidden player in.
+      const p = pre, waiting = preLoad;
+      player.stop();
+      [player, pre] = [pre, player];
+      player.box.classList.remove("off");
+      pre.box.classList.add("off");
+      preKey = null; preLoad = null;
+      ready = waiting.then((ok) => ok || p.load(r.media, r.offset));
+    } else {
+      dropPre();
+      player.comments = comments;
+      ready = player.load(r.media, r.offset);
+    }
+    ready.then((ok) => {
       if (key !== mediaKey) return;
       mediaOk = ok;
       send({ t: "loaded", ok });
     });
   }
-  if (state.phase === "paused" && mediaKey) { player.stop(); playing = false; mediaKey = null; }
+  if (state.phase === "paused" && mediaKey) { player.stop(); dropPre(); playing = false; mediaKey = null; }
 }
 
 // ------------------------------------------------------------------ lobby --
@@ -440,15 +484,22 @@ function makePicker() {
     list.hidden = true;
   };
   const show = () => {
-    hits = search(index, input.value, 12);
+    const q = input.value.trim();
+    if (!q) { hits = []; list.hidden = true; return; }
+    if (!songList.length) refreshSongs();   // the page may have opened before the bank was uploaded
+    hits = search(index, q, 12);
     sel = hits.length ? 0 : -1;
-    list.replaceChildren(...hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
+    const empty = songList.length ? "No songs match. Try another title or the producer." : "Loading the song list…";
+    list.replaceChildren(...(hits.length ? hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
       h("span", { class: "s-title" }, hit.entry.n),
       hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
-      h("span", { class: "s-meta" }, [hit.entry.ar, hit.entry.y].filter(Boolean).join(" · ")))));
-    list.hidden = !hits.length;
+      h("span", { class: "s-meta" }, [hit.entry.ar, hit.entry.y].filter(Boolean).join(" · "))))
+      : [h("li", { class: "empty" }, empty)]));
+    list.hidden = false;
   };
+  pickerShow = show;
   input.addEventListener("input", show);
+  input.addEventListener("focus", show);
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" && hits.length) { e.preventDefault(); sel = (sel + 1) % hits.length; }
     else if (e.key === "ArrowUp" && hits.length) { e.preventDefault(); sel = (sel - 1 + hits.length) % hits.length; }
@@ -501,7 +552,8 @@ function tick() {
   const showVeil = (text) => { veil.hidden = false; veil.textContent = text; };
   if (state.phase === "loading") {
     const ready = state.players.filter((p) => p.loaded).length;
-    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready`);
+    const left = r.loadUntil ? Math.max(0, Math.ceil((r.loadUntil - now) / 1000)) : null;
+    showVeil(`Loading the clip… ${ready}/${state.players.filter((p) => p.connected).length} ready${left !== null ? ` (starting in ${left}s at most)` : ""}`);
     cd.textContent = "";
     bar.style.width = "100%";
   } else if (state.phase === "round") {

@@ -142,3 +142,37 @@ test("clip start stays within the % range and leaves room for the snippet", asyn
   const g = await twoPlayers({ startMin: 0, startMax: 0 });
   assert.equal(g.game.round.offset, 0);
 });
+
+async function playToBreak(f) {
+  f.game.message(1, { t: "loaded", ok: true });
+  f.game.message(2, { t: "loaded", ok: true });
+  await f.advance(60_000 * 0 + 1200 + 30_000);
+  await f.flush();
+}
+
+test("the next song is buffered during the break and starts without a loading wait", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  assert.equal(f.game.phase, "break");
+  const next = f.last(1).round.next;
+  assert.ok(next && next.media.length && next.key);
+  f.game.message(1, { t: "preloaded", key: next.key, ok: true });
+  f.game.message(2, { t: "preloaded", key: next.key, ok: false });
+  await f.advance(12_000);
+  assert.equal(f.game.phase, "loading");
+  const r = f.last(1).round;
+  assert.deepEqual([r.media, r.offset], [next.media, next.offset]);
+  assert.equal(r.next, null);
+});
+
+test("if the buffered next song won't play for anyone, another one is picked during the break", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  const first = f.last(1).round.next;
+  f.game.message(1, { t: "preloaded", key: first.key, ok: false });
+  f.game.message(2, { t: "preloaded", key: first.key, ok: false });
+  await f.flush();
+  const second = f.last(1).round.next;
+  assert.notEqual(second.key, first.key);
+  assert.notDeepEqual(second.media, first.media);
+});
