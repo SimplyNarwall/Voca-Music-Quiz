@@ -532,6 +532,13 @@ function renderGuessBox() {
   $("#guess-note").textContent = mine.alive ? "" : "You're out, so guesses are just for fun.";
 }
 
+// "Hatsune Miku, GUMI, IA +2 more": the first few singers, then a count.
+function singersText(list = [], shown = 3) {
+  if (!list.length) return "";
+  const extra = list.length - shown;
+  return list.slice(0, shown).join(", ") + (extra > 0 ? ` +${extra} more` : "");
+}
+
 function makePicker() {
   const input = h("input", { type: "text", id: "guess", placeholder: "Song title or producer…", autocomplete: "off", "aria-autocomplete": "list", "aria-controls": "sug" });
   const list = h("ul", { class: "sug", id: "sug", role: "listbox", hidden: true });
@@ -552,7 +559,7 @@ function makePicker() {
     list.replaceChildren(...(hits.length ? hits.map((hit, k) => h("li", { role: "option", class: k === sel ? "on" : "", onmousedown: (e) => { e.preventDefault(); pick(hit); } },
       h("span", { class: "s-title" }, hit.entry.n),
       hit.entry.r ? h("span", { class: "muted small" }, ` ${hit.entry.r}`) : null,
-      hit.entry.ar ? h("span", { class: "s-meta" }, hit.entry.ar) : null))
+      h("span", { class: "s-meta" }, [hit.entry.ar, singersText(hit.entry.v)].filter(Boolean).join(" · feat. "))))
       : [h("li", { class: "empty" }, empty)]));
     list.hidden = false;
   };
