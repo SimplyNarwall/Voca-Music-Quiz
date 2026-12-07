@@ -303,11 +303,14 @@ export class RoomGame {
   async pickSong() {
     const pool = this.pickPool();
     const order = [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
-    for (const attempt of [[...this.used], []]) {
-      if (attempt.length === 0 && this.used.size) this.used.clear();   // everything seen: allow repeats
+    // Everything that matches has been played: start over, but keep the most recent half off-limits so
+    // repeats come back least-recently-played first and never twice in a row.
+    const recent = () => { const n = Math.floor(this.used.size / 2); return n ? [...this.used].slice(-n) : []; };
+    for (const attempt of [[...this.used], null]) {
+      if (attempt === null) this.used = new Set(recent());
       for (const x of order) {
-        const song = await this.io.loadSong(x, attempt, this.settings.filters);
-        if (song) { this.used.add(song.id); return { song, pool: x }; }
+        const song = await this.io.loadSong(x, attempt ?? [...this.used], this.settings.filters);
+        if (song) { this.used.delete(song.id); this.used.add(song.id); return { song, pool: x }; }   // newest last
       }
     }
     return null;

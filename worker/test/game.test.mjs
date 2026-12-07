@@ -300,3 +300,18 @@ test("points step down when the blurred video appears", async () => {
   await f.advance(1_000);                         // 15 s: video appears
   assert.equal(before - f.game.pointsNow(), Math.round(1000 / 30) + 100);
 });
+
+test("when the songs run out, they repeat without the same song twice in a row", async () => {
+  const songs = SONGS.slice(0, 3);
+  const f = fakeRoom(songs);
+  f.game.io.loadSong = async (pool, exclude) => {
+    const left = songs.filter((s) => !exclude.includes(s.id));
+    return left.length ? left[Math.floor(Math.random() * left.length)] : null;
+  };
+  const played = [];
+  for (let i = 0; i < 12; i++) played.push((await f.game.pickSong()).song.id);
+  assert.deepEqual(new Set(played.slice(0, 3)).size, 3);       // all three before any repeat
+  for (let i = 1; i < played.length; i++) assert.notEqual(played[i], played[i - 1]);
+  const one = fakeRoom(SONGS.slice(0, 1));
+  for (let i = 0; i < 3; i++) assert.ok(await one.game.pickSong());   // a one-song pool still works
+});
