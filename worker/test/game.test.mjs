@@ -200,3 +200,27 @@ test("battle royale: a missed song costs a life, and nobody loses one if everyon
   assert.equal(f.game.players.get("a").alive, false);
   assert.equal(f.game.players.get("b").place, 1);
 });
+
+test("each played song records tries and solves, and the answer shows the all-time rate", async () => {
+  const saved = [];
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  f.game.io.recordResult = (id, s) => saved.push([id, s]);
+  f.game.round.song.stats = { plays: 3, tries: 6, solves: 2 };
+  f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+  await f.advance(1200);
+  f.game.message(2, { t: "guess", id: f.game.round.song.id, name: "x" });
+  await f.advance(31_000);
+  assert.deepEqual(saved, [[f.game.round.song.id, { tries: 2, solves: 1 }]]);
+  assert.deepEqual(f.last(1).round.answer.stats, { plays: 4, tries: 8, solves: 3 });
+});
+
+test("a clip nobody can play is recorded as a failure, not a try", async () => {
+  const failed = [], saved = [];
+  const f = await twoPlayers();
+  f.game.io.recordFailure = (id) => failed.push(id);
+  f.game.io.recordResult = (id, s) => saved.push(id);
+  f.game.message(1, { t: "loaded", ok: false }); f.game.message(2, { t: "loaded", ok: false });
+  await f.flush();
+  assert.deepEqual(failed, [1]);
+  assert.deepEqual(saved, []);
+});

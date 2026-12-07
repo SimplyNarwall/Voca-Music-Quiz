@@ -343,6 +343,7 @@ export class RoomGame {
     const waiting = [...this.players.values()].filter((q) => q.connected && (q.role === "player" || q.role === "spectator") && !n.results.has(q.id));
     if (!waiting.length && ![...n.results.values()].some(Boolean) && n.swaps < MAX_SWAPS) {
       this.system("The next clip wouldn't play for anyone, so I picked another song.");
+      this.io.recordFailure?.(n.song.id);
       this.prepareNext(n.swaps + 1);
     }
   }
@@ -388,6 +389,7 @@ export class RoomGame {
     // Nobody could play this clip (deleted, region-locked or embedding off everywhere): swap the song.
     if (reported.length && !reported.some((p) => p.r.mediaOk) && r.swaps < MAX_SWAPS) {
       this.system("That clip wouldn't play for anyone, so here's another song.");
+      this.io.recordFailure?.(r.song.id);
       this.startRound(r.swaps + 1);
       return;
     }
@@ -503,6 +505,7 @@ export class RoomGame {
     r.endedBy = why;
     for (const q of this.players.values()) q.ready = false;
     this.lastEliminated = [];
+    this.recordStats(r);
     let over = false;
     if (this.settings.mode === "royale" || this.settings.mode === "speed") {
       if (this.settings.mode === "royale") this.missLosesLife();
@@ -544,6 +547,18 @@ export class RoomGame {
 
   // Royale: the lowest stage score loses a life (bottom 2 while 6+ are alive). Ties at the cutoff
   // all lose one, unless that's everyone, in which case nobody does.
+  // The song's all-time solve rate: every player who heard it counts as a try, every right answer as a solve.
+  // Saved by the room (io.recordResult); the answer screen shows the totals including this round.
+  recordStats(r) {
+    const heard = [...this.players.values()].filter((p) => p.role === "player" && p.connected && p.r?.loaded);
+    const playable = heard.some((p) => p.r.mediaOk);
+    const tries = playable ? heard.length : 0;
+    const solves = playable ? heard.filter((p) => p.r.correct || p.r.fun).length : 0;
+    const old = r.song.stats || { plays: 0, tries: 0, solves: 0 };
+    r.stats = { plays: old.plays + (tries ? 1 : 0), tries: old.tries + tries, solves: old.solves + solves };
+    if (tries) this.io.recordResult?.(r.song.id, { tries, solves });
+  }
+
   // Battle royale (AMQ style): everyone still in who didn't get this song loses a life.
   // If nobody got it, nobody loses one.
   missLosesLife() {
@@ -663,7 +678,7 @@ export class RoomGame {
         startedAt: r.startedAt, endsAt: r.endsAt, loadUntil: r.loadUntil || null, nextAt: r.nextAt || null,
         lobbyAt: this.phase === "over" ? r.lobbyAt || null : null,
         hintKeys: r.hints, hintAt: Object.fromEntries(HINTS.map((h) => [h.key, h.at])), revealed: r.revealed, hints,
-        answer: showAnswer ? answerOf(s) : null,
+        answer: showAnswer ? { ...answerOf(s), stats: r.stats || null } : null,
         next: this.phase === "break" && this.next ? { key: this.next.key, media: this.next.media, offset: this.next.offset } : null,
         endedBy: showAnswer ? r.endedBy : null,
         pointsNow: inRound && this.io.now() >= r.startedAt ? this.pointsNow() : null,

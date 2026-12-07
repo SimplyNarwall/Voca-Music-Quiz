@@ -47,9 +47,17 @@ You need a free Cloudflare account and Node.js. This works on a Mac; the steps a
 
 **To update the site after new code lands:** pull in GitHub Desktop, then run `node scripts/setup.mjs` again. It only uploads the new code and keeps your songs.
 
-**To add more random songs:** run `node scripts/setup.mjs --more-random 500`.
+**Monthly upkeep:** run `node scripts/setup.mjs --upkeep`. It takes about 8 minutes and does four things:
+- uploads the newest code
+- refreshes the top 1,500 with current VocaDB ratings and video links (songs that dropped out of the top 1,500 leave the easy, medium and hard pools)
+- gives songs whose videos kept failing another chance
+- adds 500 more random songs
 
-**To refresh the ranked pools with new VocaDB ratings:** run `node scripts/setup.mjs --rebuild-bank`.
+Solve rates are kept.
+
+**Just add random songs:** run `node scripts/setup.mjs --more-random 1000`.
+
+**Solve rates:** every time a song is played, the game records how many players heard it and how many got it, and the answer screen shows the all-time rate. If a song's clip won't play for anyone 3 times in a row, it's skipped until the next upkeep.
 
 The setup remembers your database, site address and admin password in `worker/.deploy.json`. That file stays on your computer and is not part of git. If you lose it, run the setup again; it creates a new admin password.
 

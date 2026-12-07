@@ -13,3 +13,14 @@ CREATE TABLE IF NOT EXISTS bank (
 );
 CREATE INDEX IF NOT EXISTS bank_by_rank ON bank (rank);
 CREATE INDEX IF NOT EXISTS bank_by_sample ON bank (sample);
+
+-- Per-song play stats, kept separate so bank updates never touch them.
+-- Solve rate = solves / tries (each player who heard the song is a try). fail_streak counts rounds in a row
+-- where nobody could play the clip; at 3 the song is skipped until a bank update gives it working videos.
+CREATE TABLE IF NOT EXISTS song_stats (
+  song_id INTEGER PRIMARY KEY,
+  plays INTEGER NOT NULL DEFAULT 0,
+  tries INTEGER NOT NULL DEFAULT 0,
+  solves INTEGER NOT NULL DEFAULT 0,
+  fail_streak INTEGER NOT NULL DEFAULT 0
+);

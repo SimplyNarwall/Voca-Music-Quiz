@@ -59,6 +59,13 @@ export class Room {
       }, ms),
       clearTimer: (handle) => clearTimeout(handle),
       loadSong: (pool, exclude, filters) => loadSong(this.env, pool, exclude, filters),
+      recordResult: (songId, { tries, solves }) => saveStat(this.env,
+        `INSERT INTO song_stats (song_id, plays, tries, solves, fail_streak) VALUES (?, 1, ?, ?, 0)
+         ON CONFLICT (song_id) DO UPDATE SET plays = plays + 1, tries = tries + excluded.tries, solves = solves + excluded.solves, fail_streak = 0`,
+        songId, tries, solves),
+      recordFailure: (songId) => saveStat(this.env,
+        `INSERT INTO song_stats (song_id, fail_streak) VALUES (?, 1)
+         ON CONFLICT (song_id) DO UPDATE SET fail_streak = fail_streak + 1`, songId),
       onClose: () => {
         const open = [...this.sockets.values()];
         this.sockets.clear();
@@ -93,12 +100,24 @@ export function bankFilter(pool, filters = {}) {
   return { where, args };
 }
 
-// One random banked song, skipping the most recent 70 this room played (D1 allows 100 parameters).
+// Songs whose clip failed for everyone this many times in a row are skipped until a bank update fixes them.
+export const MAX_FAIL_STREAK = 3;
+
+// One random banked song, skipping the most recent 70 this room played (D1 allows 100 parameters)
+// and songs whose videos keep failing. Comes with its all-time solve stats.
 async function loadSong(env, pool, exclude, filters) {
   const { where, args } = bankFilter(pool, filters);
   const ids = exclude.slice(-70);
-  if (ids.length) { where.push(`song_id NOT IN (${ids.map(() => "?").join(",")})`); args.push(...ids); }
-  const row = await env.DB.prepare(`SELECT data FROM bank WHERE ${where.join(" AND ")} ORDER BY RANDOM() LIMIT 1`)
+  if (ids.length) { where.push(`bank.song_id NOT IN (${ids.map(() => "?").join(",")})`); args.push(...ids); }
+  where.push(`COALESCE(st.fail_streak, 0) < ${MAX_FAIL_STREAK}`);
+  const row = await env.DB.prepare(`SELECT bank.data, st.plays, st.tries, st.solves FROM bank
+      LEFT JOIN song_stats st ON st.song_id = bank.song_id WHERE ${where.join(" AND ")} ORDER BY RANDOM() LIMIT 1`)
     .bind(...args).first();
-  return row ? JSON.parse(row.data) : null;
+  if (!row) return null;
+  return { ...JSON.parse(row.data), stats: { plays: row.plays || 0, tries: row.tries || 0, solves: row.solves || 0 } };
+}
+
+// Stats are best-effort: a failed write never stops the game.
+function saveStat(env, sql, ...args) {
+  env.DB.prepare(sql).bind(...args).run().catch((err) => console.error("stats write failed", err.message));
 }

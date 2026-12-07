@@ -6,9 +6,10 @@
 //   GET  /api/songs             the guess dropdown: one entry per banked song
 //   POST /api/bank/upload       (Authorization: Bearer ADMIN_TOKEN) { songs: [...] }  add or replace songs
 //   GET  /api/bank/status       (Authorization: Bearer ADMIN_TOKEN) songs per pool
+//   POST /api/bank/prune-ranks  (Authorization: Bearer ADMIN_TOKEN) {before}: unrank songs not in the latest top list
 
 export { Room } from "./room.js";
-import { POOL_RANK } from "./room.js";
+import { POOL_RANK, MAX_FAIL_STREAK } from "./room.js";
 
 const ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";   // no I or O
 
@@ -29,6 +30,7 @@ export default {
       if (url.pathname === "/api/songs" && request.method === "GET") return await songList(env);
       if (url.pathname === "/api/bank/upload" && request.method === "POST") return await uploadBank(request, env);
       if (url.pathname === "/api/bank/status" && request.method === "GET") return await bankStatus(request, env);
+      if (url.pathname === "/api/bank/prune-ranks" && request.method === "POST") return await pruneRanks(request, env);
       return json({ error: "not found" }, 404);
     } catch (err) {
       return json({ error: err.message || "server error" }, err.status || 500);
@@ -87,7 +89,7 @@ async function uploadBank(request, env) {
   const body = await readJson(request);
   const songs = Array.isArray(body.songs) ? body.songs : [];
   if (songs.length > 100) throw fail("upload at most 100 songs at a time");
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString();
   const stmts = [];
   for (const s of songs) {
     const id = Number(s && s.id);
@@ -103,10 +105,22 @@ async function uploadBank(request, env) {
       `INSERT INTO bank (song_id, rank, sample, year, score, vocalists, entry, data, banked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (song_id) DO UPDATE SET rank = COALESCE(excluded.rank, bank.rank), sample = MAX(bank.sample, excluded.sample),
          year = excluded.year, score = excluded.score, vocalists = excluded.vocalists, entry = excluded.entry, data = excluded.data, banked_at = excluded.banked_at`
-    ).bind(id, rank, s.sample ? 1 : 0, year, Number(s.score) || 0, vocalists, JSON.stringify(entry), JSON.stringify(s), today));
+    ).bind(id, rank, s.sample ? 1 : 0, year, Number(s.score) || 0, vocalists, JSON.stringify(entry), JSON.stringify(s), now));
+    // Fresh video ids: give a song that kept failing another chance.
+    stmts.push(env.DB.prepare("UPDATE song_stats SET fail_streak = 0 WHERE song_id = ?").bind(id));
   }
   if (stmts.length) await env.DB.batch(stmts);
-  return json({ ok: true, uploaded: stmts.length });
+  return json({ ok: true, uploaded: stmts.length / 2, at: now });
+}
+
+// After re-uploading the top songs, songs that fell out of the top 1500 lose their old rank (they stay in the
+// bank, and in the random pool if they were in it). `before` is the `at` of the first upload of that refresh.
+async function pruneRanks(request, env) {
+  requireAdmin(request, env);
+  const { before } = await readJson(request);
+  if (typeof before !== "string" || !before) throw fail("before is required");
+  const res = await env.DB.prepare("UPDATE bank SET rank = NULL WHERE rank IS NOT NULL AND banked_at < ?").bind(before).run();
+  return json({ ok: true, unranked: res.meta?.changes ?? 0 });
 }
 
 async function bankStatus(request, env) {
@@ -117,5 +131,7 @@ async function bankStatus(request, env) {
   }
   counts.random = (await env.DB.prepare("SELECT COUNT(*) AS n FROM bank WHERE sample = 1").first()).n;
   counts.total = (await env.DB.prepare("SELECT COUNT(*) AS n FROM bank").first()).n;
+  counts.skippedBrokenVideos = (await env.DB.prepare("SELECT COUNT(*) AS n FROM song_stats WHERE fail_streak >= ?").bind(MAX_FAIL_STREAK).first()).n;
+  counts.played = (await env.DB.prepare("SELECT COUNT(*) AS n FROM song_stats WHERE plays > 0").first()).n;
   return json({ counts });
 }

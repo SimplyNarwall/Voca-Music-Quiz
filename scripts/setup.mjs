@@ -3,8 +3,9 @@
 //
 //   node scripts/setup.mjs                first time: sets everything up and fills the song bank
 //   node scripts/setup.mjs                later: uploads the newest code (the song bank is kept)
-//   node scripts/setup.mjs --more-random 500   also adds 500 more random songs to the random pool
-//   node scripts/setup.mjs --rebuild-bank      fetches the ranked songs from VocaDB again (new ratings)
+//   node scripts/setup.mjs --upkeep            monthly upkeep: new code, fresh VocaDB ratings and top 1500,
+//                                              fixed video links, and 500 more random songs (about 8 minutes)
+//   node scripts/setup.mjs --more-random 500   just adds 500 more random songs to the random pool
 //
 // It remembers your database, site address and admin password in worker/.deploy.json (not part of git).
 import { spawn, spawnSync } from "node:child_process";
@@ -12,13 +13,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { ranked, randomSample, upload } from "./bank.mjs";
+import { ranked, randomSample, upload, bankStatus, pruneRanks } from "./bank.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKER = `${ROOT}worker`;
 const STATE_FILE = `${WORKER}/.deploy.json`;
 const DEPLOY_TOML = `${WORKER}/wrangler.deploy.toml`;
-const BANK_FILE = `${ROOT}bank.json`;
 const DB_NAME = "voca-quiz";
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -108,32 +108,46 @@ if (!state.adminToken) {
   save();
 }
 
-// 6. Song bank
-const wantMore = Number(opt("--more-random") || 0);
-let songs = [];
-let current = 0;
-try { current = (await (await fetch(`${state.url}/api/songs`)).json()).length; } catch { /* site still starting */ }
-if (!current || args.includes("--rebuild-bank")) {
-  say("Building the song bank from VocaDB (takes about 5 minutes; it waits between requests to be polite)");
-  try { songs = (await ranked(1500)).concat(await randomSample(500)); } catch (err) {
-    fail(`Couldn't get songs from VocaDB: ${err.message}\nThe site is online but has no songs yet. Run this again later to retry.`);
-  }
-  writeFileSync(BANK_FILE, JSON.stringify(songs));
-}
-if (wantMore) {
-  say(`Adding ${wantMore} more random songs`);
-  try { songs = songs.concat(await randomSample(wantMore)); } catch (err) { fail(`Couldn't get songs from VocaDB: ${err.message}`); }
-}
-if (songs.length) {
-  say(`Uploading ${songs.length} songs`);
+// 6. Song bank. Play stats (solve rates) live in their own table, so none of this touches them.
+const sendSongs = async (songs) => {
   for (let tries = 0; ; tries++) {
-    try { await upload(songs, state.url, state.adminToken); break; } catch (err) {
-      if (tries >= 4) fail(`Song upload failed: ${err.message}\nRun this again later; it will pick up where it left off.`);
+    try { return await upload(songs, state.url, state.adminToken); } catch (err) {
+      if (tries >= 4) fail(`Song upload failed: ${err.message}\nRun this again later.`);
       console.log("The site may still be starting up, trying again in 10 seconds…");
       await new Promise((r) => setTimeout(r, 10_000));
     }
   }
-} else console.log(`\nThe song bank already has ${current} songs, so it was left as is.`);
+};
+const fromVocaDB = async (what, fn) => {
+  try { return await fn(); } catch (err) { fail(`Couldn't get ${what} from VocaDB: ${err.message}\nRun this again later to retry.`); }
+};
+let current = 0;
+try { current = (await (await fetch(`${state.url}/api/songs`)).json()).length; } catch { /* site still starting */ }
+const upkeep = args.includes("--upkeep") || args.includes("--rebuild-bank");
+const firstTime = !current;
+let moreRandom = Number(opt("--more-random") || 0);
+if (firstTime || upkeep) {
+  say(`${firstTime ? "Building" : "Refreshing"} the top 1500 songs from VocaDB (about 1 minute)`);
+  const top = await fromVocaDB("the top songs", () => ranked(1500));
+  say(`Uploading ${top.length} songs`);
+  const at = await sendSongs(top);
+  if (!firstTime && at) {
+    const n = await pruneRanks(state.url, state.adminToken, at);
+    if (n) console.log(`${n} songs dropped out of the top 1500, so they left the easy/medium/hard pools.`);
+  }
+  moreRandom ||= 500;
+}
+if (moreRandom) {
+  say(`Adding ${moreRandom} random songs to the random pool (about ${Math.ceil(moreRandom / 300) + 1} minutes)`);
+  const extra = await fromVocaDB("random songs", () => randomSample(moreRandom));
+  await sendSongs(extra);
+}
+try {
+  const c = await bankStatus(state.url, state.adminToken);
+  console.log(`\nSong bank: ${c.total} songs. Easy ${c.easy}, medium ${c.medium}, hard ${c.hard}, random pool ${c.random}.`);
+  if (c.played) console.log(`${c.played} songs have been played so far.`);
+  if (c.skippedBrokenVideos) console.log(`${c.skippedBrokenVideos} songs are being skipped because their videos wouldn't play. --upkeep refreshes their links.`);
+} catch { /* status is just for show */ }
 
 say("Done!");
-console.log(`Your game is at: \x1b[1m${state.url}\x1b[0m\nSend that link to your friends. Run "node scripts/setup.mjs" again any time to upload new code.`);
+console.log(`Your game is at: \x1b[1m${state.url}\x1b[0m\nSend that link to your friends.\nUpload new code: node scripts/setup.mjs    Monthly upkeep: node scripts/setup.mjs --upkeep`);

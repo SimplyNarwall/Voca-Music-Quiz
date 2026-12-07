@@ -105,6 +105,8 @@ dialog::backdrop { background: #0005; }
 
 .answer { display: grid; gap: 4px; }
 .answer-title { font-size: clamp(20px, 3vw, 26px); margin: 0; }
+.solve-rate { color: var(--dim); font-size: 13px; }
+.solve-rate b { color: var(--ink); font-size: 15px; }
 .winner { font-size: 18px; color: var(--accent); font-weight: 700; margin: 0; }
 
 /* players row */

@@ -100,6 +100,7 @@ export async function randomSample(n, minScore = 0) {
 export async function upload(songs, worker = process.env.VOCA_WORKER, token = process.env.VOCA_ADMIN_TOKEN) {
   worker = (worker || "").replace(/\/$/, "");
   if (!worker || !token) throw new Error("set VOCA_WORKER (e.g. https://voca-quiz.you.workers.dev) and VOCA_ADMIN_TOKEN first");
+  let firstAt = null;   // the server's time for the first batch (used to unrank songs that dropped out of the top list)
   for (let i = 0; i < songs.length; i += 100) {
     const chunk = songs.slice(i, i + 100);
     const res = await fetch(`${worker}/api/bank/upload`, {
@@ -108,8 +109,27 @@ export async function upload(songs, worker = process.env.VOCA_WORKER, token = pr
     });
     const text = await res.text();
     if (!res.ok) throw new Error(`upload failed (HTTP ${res.status}): ${text}`);
-    log(`uploaded ${i + 1}-${i + chunk.length}: ${text}`);
+    firstAt ??= JSON.parse(text).at || null;
+    log(`uploaded ${i + 1}-${i + chunk.length} of ${songs.length}`);
   }
+  return firstAt;
+}
+
+// Ask the worker how many songs each pool has.
+export async function bankStatus(worker, token) {
+  const res = await fetch(`${worker.replace(/\/$/, "")}/api/bank/status`, { headers: { Authorization: `Bearer ${token}`, "User-Agent": UA } });
+  if (!res.ok) throw new Error(`status failed (HTTP ${res.status})`);
+  return (await res.json()).counts;
+}
+
+// Songs that are no longer in the latest top list lose their rank (they stay in the bank).
+export async function pruneRanks(worker, token, before) {
+  const res = await fetch(`${worker.replace(/\/$/, "")}/api/bank/prune-ranks`, {
+    method: "POST", body: JSON.stringify({ before }),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "User-Agent": UA },
+  });
+  if (!res.ok) throw new Error(`prune failed (HTTP ${res.status}): ${await res.text()}`);
+  return (await res.json()).unranked;
 }
 
 async function main() {
