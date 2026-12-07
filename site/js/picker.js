@@ -26,13 +26,26 @@ export function highlightParts(text, query) {
     return x.length === 1 ? x : text[k].toLowerCase().slice(0, 1) || text[k];
   }).join("");
   const marks = new Array(lower.length).fill(false);
+  // The text with symbols and spaces skipped, and where each kept character came from, for "renai" in "Ren'ai".
+  const keep = [];
+  for (let k = 0; k < lower.length; k++) if (/[\p{L}\p{N}]/u.test(lower[k])) keep.push(k);
+  const bare = keep.map((k) => lower[k]).join("");
+  const markBare = (w) => {
+    const at = bare.indexOf(w);
+    if (at === -1) return false;
+    for (let k = keep[at]; k <= keep[at + w.length - 1]; k++) marks[k] = true;
+    return true;
+  };
+  let found = 0;
   for (const w of words) {
     let at = -1, from = 0;
     // prefer a match at the start of a word, else anywhere
     while ((at = lower.indexOf(w, from)) !== -1 && at > 0 && /[\p{L}\p{N}]/u.test(lower[at - 1]) && !JAPANESE.test(w)) from = at + 1;
     if (at === -1) at = lower.indexOf(w);
-    if (at !== -1) for (let k = at; k < at + w.length; k++) marks[k] = true;
+    if (at !== -1) { for (let k = at; k < at + w.length; k++) marks[k] = true; found++; }
+    else if (markBare(w)) found++;
   }
+  if (!found && words.length > 1) markBare(words.join(""));
   const parts = [];
   for (let k = 0; k < marks.length; k++) {
     const last = parts[parts.length - 1];
@@ -56,6 +69,18 @@ export function buildIndex(list) {
 // 100 exact, 90 leading words, 85 prefix, 70/60 every word starts a word (in order / any order), 50 substring.
 function scoreName(q, qWords, name) {
   if (!name) return 0;
+  const s = scoreWords(q, qWords, name);
+  if (s) return s;
+  // Symbols and spaces skipped: "renai" finds "Ren'ai", "rollinggirl" finds "Rolling Girl".
+  const bq = q.replace(/ /g, ""), bn = name.replace(/ /g, "");
+  if (bq.length < 2) return 0;
+  if (bn === bq) return 95;
+  if (bn.startsWith(bq)) return 80;
+  if (bn.includes(bq)) return 45;
+  return 0;
+}
+
+function scoreWords(q, qWords, name) {
   if (name === q) return 100;
   const words = name.split(" ");
   if (qWords.length <= words.length && qWords.every((w, k) => words[k].startsWith(w))) return 90;
