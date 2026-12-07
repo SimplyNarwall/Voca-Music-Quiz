@@ -7,12 +7,14 @@
   <meta name="description" content="Hear a Vocaloid clip, name the song, beat your friends.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎵</text></svg>">
   <link rel="stylesheet" href="css/style.css">
+  <script>try { if (localStorage.getItem("vmq:theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}</script>
 </head>
 <body data-view="landing">
   <header class="topbar">
     <a class="logo" href="./">Voca <span>Music Quiz</span></a>
     <div class="topbar-right">
       <label class="vol" title="Volume">🔊 <input type="range" id="volume" min="0" max="100" value="60" aria-label="Volume"></label>
+      <button class="icon-btn" id="theme-btn" aria-label="Switch to dark mode" title="Dark mode">☾</button>
       <button class="icon-btn" aria-label="How to play" onclick="document.getElementById('help').showModal()">?</button>
     </div>
   </header>

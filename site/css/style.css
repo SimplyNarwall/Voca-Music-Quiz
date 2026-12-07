@@ -2,9 +2,16 @@
    The layout follows AMQ's flow (video stage, guess box under it, a row of players with answer
    bubbles, chat at the side). */
 :root {
-  --bg: #eceef1; --panel: #ffffff; --panel2: #f6f7f9; --line: #c9ced6; --ink: #1d232b; --dim: #5d6673;
-  --accent: #2463c7; --accent-ink: #ffffff; --ok: #1f8a3c; --bad: #c62f2f; --warn: #b26a00;
+  --bg: #dfe2e6; --panel: #eef0f2; --panel2: #e4e7eb; --field: #f7f8f9; --line: #bfc5ce; --ink: #1d232b; --dim: #58616d;
+  --accent: #2463c7; --accent-hover: #1b51a8; --accent-ink: #ffffff; --ok: #1f8a3c; --bad: #c62f2f; --warn: #b26a00;
+  --hover: #d8dce2; --sel: #cddcf3; --rule: #dde1e6; --avatar: #cfd5de; --ok-bg: #dff0e3; --bad-bg: #f6e0e0;
   color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #1b1f25; --panel: #252a32; --panel2: #2d333c; --field: #1f242b; --line: #414955; --ink: #e3e7ec; --dim: #9aa3ae;
+  --accent: #5b9cf5; --accent-hover: #78aef7; --accent-ink: #0f1620; --ok: #5cc97a; --bad: #f07171; --warn: #e0a447;
+  --hover: #353c46; --sel: #2c4166; --rule: #323943; --avatar: #3a424e; --ok-bg: #1f3527; --bad-bg: #3b2224;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; min-height: 100vh; color: var(--ink); background: var(--bg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -23,11 +30,12 @@ a { color: var(--accent); }
 .vol { display: flex; gap: 6px; align-items: center; color: #cfd6df; }
 .vol input { width: 110px; accent-color: #9cc3ff; }
 .topbar .icon-btn { color: #fff; border-color: #6b7686; }
+:root[data-theme="dark"] .topbar { background: #12151a; }
 .footer { color: var(--dim); font-size: 12px; text-align: center; padding: 18px 12px; }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
 input[type=text], input[type=number], select {
-  font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 3px;
+  font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 3px;
   min-height: 34px; padding: 4px 8px; width: 100%;
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -36,9 +44,9 @@ input:disabled, select:disabled { background: var(--panel2); color: var(--dim); 
   font: inherit; font-weight: 600; min-height: 34px; padding: 4px 14px; border-radius: 3px; cursor: pointer;
   border: 1px solid var(--line); background: var(--panel2); color: var(--ink);
 }
-.btn:hover:not(:disabled) { background: #e6e9ee; }
+.btn:hover:not(:disabled) { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.btn.primary:hover:not(:disabled) { background: #1b51a8; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn.small { min-height: 28px; padding: 2px 10px; font-size: 13px; }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 .btn:focus-visible, .chip:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -84,9 +92,9 @@ dialog::backdrop { background: #0005; }
 .guess { display: grid; gap: 6px; }
 .picker { position: relative; }
 .picker input { min-height: 42px; font-size: 17px; border-width: 2px; }
-.sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; list-style: none; margin: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-top: 0; max-height: 320px; overflow: auto; box-shadow: 0 6px 16px #0002; }
-.sug li { padding: 5px 10px; cursor: pointer; display: grid; border-bottom: 1px solid #edf0f3; }
-.sug li.on, .sug li:hover { background: #dce8fb; }
+.sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; list-style: none; margin: 0; padding: 0; background: var(--field); border: 1px solid var(--line); border-top: 0; max-height: 320px; overflow: auto; box-shadow: 0 6px 16px #0002; }
+.sug li { padding: 5px 10px; cursor: pointer; display: grid; border-bottom: 1px solid var(--rule); }
+.sug li.on, .sug li:hover { background: var(--sel); }
 .sug li.empty { cursor: default; color: var(--dim); }
 .sug li.empty:hover { background: transparent; }
 .s-title { font-weight: 600; }
@@ -105,13 +113,13 @@ dialog::backdrop { background: #0005; }
 .pcard.me { border: 2px solid var(--accent); }
 .pcard.out { opacity: .5; }
 .pcard.away .avatar { filter: grayscale(1); opacity: .6; }
-.avatar { width: 34px; height: 34px; border-radius: 3px; display: grid; place-items: center; font-weight: 700; background: #d7dde6; color: var(--ink); }
+.avatar { width: 34px; height: 34px; border-radius: 3px; display: grid; place-items: center; font-weight: 700; background: var(--avatar); color: var(--ink); }
 .pname { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .pscore { font: 13px ui-monospace, monospace; }
 .lives { color: var(--bad); }
-.bubble { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); max-width: 160px; width: max-content; font-size: 12px; padding: 2px 8px; border-radius: 3px; background: #fff; border: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bubble.ok { border-color: var(--ok); color: var(--ok); background: #eaf6ed; }
-.bubble.bad { border-color: var(--bad); color: var(--bad); background: #fbecec; }
+.bubble { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); max-width: 160px; width: max-content; font-size: 12px; padding: 2px 8px; border-radius: 3px; background: var(--field); border: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble.ok { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+.bubble.bad { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
 .bubble.none { color: var(--dim); }
 
 /* chat */
@@ -133,6 +141,6 @@ dialog::backdrop { background: #0005; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .vocalists { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; }
 .chip { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; }
-.chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { .media, .timebar i { transition: none; } }

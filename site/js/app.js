@@ -78,6 +78,21 @@ function refreshSongs() {
   return songsLoading;
 }
 
+// Light by default; the top-right button switches to dark and remembers it.
+function showTheme() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const btn = $("#theme-btn");
+  btn.textContent = dark ? "☀" : "☾";
+  btn.title = btn.ariaLabel = dark ? "Switch to light mode" : "Switch to dark mode";
+}
+$("#theme-btn").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  if (dark) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("vmq:theme", dark ? "dark" : "light"); } catch { /* storage off */ }
+  showTheme();
+});
+showTheme();
+
 async function loadSongs() {
   try {
     const res = await fetch(`${API}/songs`);
