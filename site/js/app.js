@@ -54,6 +54,37 @@ let retries = 0;
 let guessKey = null;          // rebuild the guess box when this changes
 let mediaKey = null;          // the clip we've loaded (round, uploads, start)
 let mediaOk = false;
+let soundCheckAt = 0;         // when to check that the clip is really playing
+
+// Play from where the room is now (for a late start, a blocked tab, or coming back to this tab).
+function catchUp() {
+  const r = state?.round;
+  if (!r || state.phase !== "round" || !mediaOk) return;
+  const now = serverNow();
+  if (now >= r.endsAt) return;
+  playing = true;
+  soundCheckAt = now + 2500;
+  player.play(volume(), r.offset + Math.max(0, now - r.startedAt) / 1000);
+}
+// Background tabs may not start videos (YouTube waits until you look at the tab), so catch up when it's shown.
+// NicoNico often can't start in a background tab either, so a tab that fell back to YouTube there switches to the
+// room's upload (usually NicoNico) once you look at it.
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !player || !state?.round) return;
+  const r = state.round;
+  const want = r.useIdx ?? 0;
+  const at = r.media.findIndex((m) => m.svc === player.current?.svc && m.id === player.current?.id);
+  if (["loading", "round"].includes(state.phase) && mediaOk && at > want) {
+    const key = mediaKey;
+    const ok = await player.load([r.media[want], ...r.media.filter((_, i) => i !== want)], r.offset);
+    if (key !== mediaKey) return;
+    mediaOk = ok;
+    if (state.phase === "loading") send({ t: "loaded", ok, idx: ok ? r.media.findIndex((m) => m.svc === player.current?.svc && m.id === player.current?.id) : -1, forced: true });
+    else if (ok) catchUp();
+    return;
+  }
+  if (playing && !player.isPlaying()) catchUp();
+});
 let playing = false;
 let player = null;            // the clip on screen
 let pre = null;               // a hidden second player that buffers the next song during the break
@@ -211,6 +242,9 @@ function buildRoomShell() {
           h("div", { class: "stage" },
             h("div", { class: "media", id: "media" }),
             h("div", { class: "veil", id: "veil" }),
+            h("button", { class: "btn primary sound-btn", id: "sound-btn", hidden: true,
+              onclick: (e) => { e.currentTarget.hidden = true; catchUp(); } },
+              "🔇 No sound? Click to play"),
             h("div", { class: "countdown", id: "countdown" }),
             h("div", { class: "timebar" }, h("i", { id: "timebar" }))),
           h("div", { id: "hints", class: "hints" }),
@@ -321,15 +355,26 @@ function syncMedia() {
       preKey = key;
       pre.comments = comments;
       const serverKey = r.next.key;
-      preLoad = pre.load(r.next.media, r.next.offset);
-      preLoad.then((ok) => { if (preKey === key) send({ t: "preloaded", key: serverKey, ok }); });
+      preLoad = pre.load(r.next.media, r.next.offset, { timeout: 11_000 });
+      const media = r.next.media, loader = pre;
+      preLoad.then((ok) => {
+        if (preKey !== key) return;
+        const idx = ok ? media.findIndex((m) => m.svc === loader.current?.svc && m.id === loader.current?.id) : -1;
+        send({ t: "preloaded", key: serverKey, ok, idx, hidden: document.hidden });
+      });
     }
   }
-  const key = `${r.number}:${clipKey(r.media, r.offset)}`;
+  // The server may tell everyone to use one particular upload (useIdx) so the whole room hears the same version.
+  const forced = r.useIdx != null ? r.media[r.useIdx] : null;
+  const key = `${r.number}:${clipKey(r.media, r.offset)}:${r.useIdx ?? "any"}`;
+  const idxOf = (m) => (m ? r.media.findIndex((x) => x.svc === m.svc && x.id === m.id) : -1);
+  const onForced = (p) => !forced || idxOf(p.current) === r.useIdx;
   if (state.phase === "loading" && key !== mediaKey) {
+    const sameClip = mediaKey?.startsWith(`${r.number}:${clipKey(r.media, r.offset)}:`);
     mediaKey = key;
-    mediaOk = false;
     playing = false;
+    // Try the agreed upload first; if it won't play here, fall back to the others rather than stay silent.
+    const list = forced ? [forced, ...r.media.filter((m) => m !== forced)] : r.media;
     let ready;
     if (preLoad && preKey === clipKey(r.media, r.offset)) {
       // Already buffered: swap the hidden player in.
@@ -339,16 +384,20 @@ function syncMedia() {
       player.box.classList.remove("off");
       pre.box.classList.add("off");
       preKey = null; preLoad = null;
-      ready = waiting.then((ok) => ok || p.load(r.media, r.offset));
+      ready = waiting.then((ok) => (ok && onForced(p)) || p.load(list, r.offset));
+    } else if (sameClip && mediaOk && onForced(player)) {
+      ready = Promise.resolve(true);   // the room switched to the upload this player already has
     } else {
       dropPre();
       player.comments = comments;
-      ready = player.load(r.media, r.offset);
+      ready = player.load(list, r.offset);
     }
+    mediaOk = false;
     ready.then((ok) => {
       if (key !== mediaKey) return;
       mediaOk = ok;
-      send({ t: "loaded", ok });
+      send({ t: "loaded", ok, idx: ok ? idxOf(player.current) : -1, forced: !!forced, hidden: document.hidden });
+      if (player.lastError) console.info("[player] fell back:", player.lastError);
     });
   }
   if (state.phase === "paused" && mediaKey) { player.stop(); dropPre(); playing = false; mediaKey = null; }
@@ -373,6 +422,7 @@ const NUM_FIELDS = [
   ["minPoints", "Points at the end"],
   ["hintStep", "Points lost once the release date shows"],
   ["orderStep", "Points lost per earlier correct guess"],
+  ["wrongStep", "Points lost per wrong guess (from that song)"],
   ["breakSeconds", "Break between songs (seconds)"],
   ["guessLimit", "Guesses per song (0 = unlimited)"],
   ["lockoutSeconds", "Wait after a wrong guess (seconds)"],
@@ -629,7 +679,14 @@ function tick() {
     const total = s.roundSeconds * 1000;
     const left = Math.max(0, Math.min(total, r.endsAt - now));
     const frac = left / total;
-    if (now >= r.startedAt && !playing && mediaOk) { playing = true; player.play(volume()); }
+    if (now >= r.startedAt && !playing && mediaOk) {
+      if (now - r.startedAt > 1500) catchUp();   // loaded late: jump to where everyone else is
+      else { playing = true; soundCheckAt = now + 2500; player.play(volume()); }
+    }
+    // If the browser blocked the sound (common in a tab you haven't clicked in), offer a button: a click lets it play.
+    const blocked = playing && mediaOk && now >= soundCheckAt && now < r.endsAt && !player.isPlaying();
+    if (blocked && $("#sound-btn").hidden) catchUp();   // one quiet retry first
+    $("#sound-btn").hidden = !blocked;
     // The video gives too much away (titles, lyrics, art), so it stays hidden until the blur hint starts.
     const blurAt = 1 - (s.blurFrom ?? 50) / 100;          // as a share of time left
     const videoShown = s.blur && frac <= blurAt;
@@ -643,7 +700,8 @@ function tick() {
     const pts = $("#points-now");
     if (pts) {
       const before = state.players.filter((p) => p.alive && p.correct).length;
-      pts.textContent = fmt(Math.max(s.minPoints, Math.round(s.minPoints + (s.maxPoints - s.minPoints) * frac - s.hintStep * r.revealed.length - s.orderStep * before)));
+      const base = Math.max(s.minPoints, Math.round(s.minPoints + (s.maxPoints - s.minPoints) * frac - s.hintStep * r.revealed.length - s.orderStep * before));
+      pts.textContent = fmt(Math.max(0, base - (s.wrongStep || 0) * (me()?.wrong?.length || 0)));   // what your answer is worth now
     }
     const lock = $("#lockout");
     if (lock) lock.hidden = !(me() && now < me().lockedUntil);

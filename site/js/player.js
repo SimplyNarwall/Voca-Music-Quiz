@@ -11,7 +11,7 @@
 // playerMetadataChange {currentTime: ms}, error. Add ?debug to the page address to log every event.
 
 const NICO = "https://embed.nicovideo.jp";
-const LOAD_TIMEOUT_MS = 6_000;    // per upload; the server starts the round after 8 s regardless
+const LOAD_TIMEOUT_MS = 7_000;    // per upload; the server starts the round after 10 s regardless
 const SEEK_GRACE_MS = 2_000;     // after seeking, call it ready even if the position report is slow
 const debug = new URLSearchParams(location.search).has("debug");
 const log = (...a) => { if (debug) console.log("[player]", ...a); };
@@ -40,7 +40,10 @@ export class ClipPlayer {
     window.addEventListener("message", (e) => this.onNico(e));
   }
 
-  async load(media, offset) {
+  // timeout: how long each upload gets. NicoNico's player is slow to start, so the break's preload gives it longer.
+  async load(media, offset, { timeout = LOAD_TIMEOUT_MS } = {}) {
+    this.timeoutMs = timeout;
+    this.lastError = null;
     const token = ++this.loadToken;
     this.stop();
     for (const m of media || []) {
@@ -50,6 +53,7 @@ export class ClipPlayer {
         const ok = m.svc === "nico" ? await this.loadNico(m.id, offset, token) : await this.loadYT(m.id, offset, token);
         if (ok && token === this.loadToken) { this.current = m; log("ready", m.svc, m.id); return true; }
       } catch (err) {
+        this.lastError = `${m.svc}: ${err?.message || err}`;
         log("failed", m.svc, m.id, err?.message || err);
       }
       this.stop();
@@ -57,19 +61,32 @@ export class ClipPlayer {
     return false;
   }
 
-  play(volume = this.volume) {
+  // at = where in the song to be (seconds), for catching up when playback started late; omit to play from where it's parked.
+  play(volume = this.volume, at = null) {
     this.volume = volume;
     if (!this.current) return;
     if (this.current.svc === "nico") {
       this.nicoSend("mute", { mute: false });
       this.nicoSend("volumeChange", { volume });
       this.nicoSend("play");
-      if (this.nico?.needSeek) { this.nicoSend("seek", { time: this.nico.needSeek * 1000 }); this.nico.needSeek = 0; }
+      const seekTo = at ?? this.nico?.needSeek;
+      if (seekTo) { this.nicoSend("seek", { time: Math.round(seekTo * 1000) }); this.nico.needSeek = 0; }
     } else if (this.yt) {
       this.yt.unMute();
       this.yt.setVolume(Math.round(volume * 100));
+      if (at != null) this.yt.seekTo(at, true);
       this.yt.playVideo();
     }
+  }
+
+  // Is sound actually coming out? Browsers can block unmuted playback in a tab nobody has clicked in yet.
+  isPlaying() {
+    if (!this.current) return true;   // nothing to play
+    if (this.current.svc === "nico") {
+      const n = this.nico;
+      return !!n && n.status === 2 && n.muted !== true && Date.now() - (n.lastTimeAt || 0) < 2000;
+    }
+    try { return this.yt.getPlayerState() === 1 && !this.yt.isMuted(); } catch { return false; }
   }
 
   stop() {
@@ -105,7 +122,7 @@ export class ClipPlayer {
         if (this.nico) this.nico.pending = null;
         ok ? resolve(true) : reject(new Error(why));
       };
-      const timer = setTimeout(() => done(false, "timed out"), LOAD_TIMEOUT_MS);
+      const timer = setTimeout(() => done(false, `timed out (${this.nico?.status ? `status ${this.nico.status}` : this.nico?.loaded ? "loaded, never played" : "never loaded"})`), this.timeoutMs || LOAD_TIMEOUT_MS);
       this.nico = { frame, playerId, seeked: false, pending: { offset, done, token } };
       this.box.dataset.svc = "nico";
       this.box.append(frame);
@@ -123,9 +140,15 @@ export class ClipPlayer {
     const m = e.data || {};
     if (String(m.playerId) !== this.nico.playerId) return;
     if (m.eventName !== "playerMetadataChange" || (debug && Math.random() < 0.05)) log("nico", m.eventName, JSON.stringify(m.data || {}));
+    if (m.eventName === "playerStatusChange") this.nico.status = m.data?.playerStatus;
+    if (m.eventName === "playerMetadataChange") {
+      if (typeof m.data?.muted === "boolean") this.nico.muted = m.data.muted;
+      if (typeof m.data?.currentTime === "number") { this.nico.lastTime = m.data.currentTime; this.nico.lastTimeAt = Date.now(); }
+    }
     const p = this.nico.pending;
     if (!p) return;   // already loaded; nothing to do with later events
     if (m.eventName === "loadComplete") {
+      this.nico.loaded = true;
       this.nicoSend("mute", { mute: true });
       this.nicoSend("commentVisibilityChange", { commentVisibility: this.comments !== false });
       this.nicoSend("play");
@@ -172,11 +195,11 @@ export class ClipPlayer {
 
   async loadYT(id, offset, token) {
     const yt = await Promise.race([this.ensureYT(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("YouTube player didn't start")), LOAD_TIMEOUT_MS))]);
+      new Promise((_, reject) => setTimeout(() => reject(new Error("YouTube player didn't start")), this.timeoutMs || LOAD_TIMEOUT_MS))]);
     if (token !== this.loadToken) return false;
     this.box.dataset.svc = "yt";
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.ytWaiter = null; reject(new Error("timed out")); }, LOAD_TIMEOUT_MS);
+      const timer = setTimeout(() => { this.ytWaiter = null; reject(new Error("timed out")); }, this.timeoutMs || LOAD_TIMEOUT_MS);
       this.ytWaiter = (st) => {
         if (typeof st === "string") { clearTimeout(timer); this.ytWaiter = null; reject(new Error(st)); return; }
         if (st === 1) {   // playing: park it at the offset, paused

@@ -224,3 +224,55 @@ test("a clip nobody can play is recorded as a failure, not a try", async () => {
   assert.deepEqual(failed, [1]);
   assert.deepEqual(saved, []);
 });
+
+test("if players load different uploads, everyone switches to the one most have (ties: NicoNico)", async () => {
+  const f = await twoPlayers();
+  f.game.message(1, { t: "loaded", ok: true, idx: 0 });   // Ann: NicoNico
+  f.game.message(2, { t: "loaded", ok: true, idx: 1 });   // Bo: YouTube
+  assert.equal(f.game.phase, "loading");
+  assert.equal(f.last(1).round.useIdx, 0);
+  f.game.message(2, { t: "loaded", ok: true, idx: 1 });   // a late, stale report is ignored
+  assert.equal(f.game.phase, "loading");
+  f.game.message(2, { t: "loaded", ok: true, idx: 1, forced: true });   // Bo can't play NicoNico: stays on YouTube
+  assert.equal(f.game.phase, "round");
+});
+
+test("the break's preload results decide the upload before the round starts", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  const next = f.last(1).round.next;
+  f.game.message(1, { t: "preloaded", key: next.key, ok: true, idx: 0 });
+  f.game.message(2, { t: "preloaded", key: next.key, ok: true, idx: 1 });
+  await f.advance(12_000);
+  assert.equal(f.game.phase, "loading");
+  assert.equal(f.last(1).round.useIdx, 0);
+});
+
+test("a background tab's NicoNico failure doesn't push the room to YouTube", async () => {
+  const f = await twoPlayers();
+  f.game.message(1, { t: "loaded", ok: true, idx: 0 });
+  f.game.message(2, { t: "loaded", ok: true, idx: 1, hidden: true });
+  assert.equal(f.last(1).round.useIdx, 0);
+});
+
+test("only background tabs failing doesn't swap the song", async () => {
+  const f = await twoPlayers();
+  f.game.message(1, { t: "loaded", ok: true, idx: 0 });
+  f.game.message(2, { t: "loaded", ok: false, hidden: true });
+  assert.equal(f.game.phase, "round");
+});
+
+test("each wrong guess makes the right answer worth less, never below 0", async () => {
+  const f = await twoPlayers({ mode: "ladder", lockoutSeconds: 0, wrongStep: 400 });
+  f.game.message(1, { t: "loaded" }); f.game.message(2, { t: "loaded" });
+  await f.advance(1200);
+  const id = f.game.round.song.id;
+  f.game.message(1, { t: "guess", id: 999, name: "nope" });
+  f.game.message(1, { t: "guess", id, name: "x" });
+  assert.equal(f.game.players.get("a").r.points, 1000 - 400);
+  f.game.message(2, { t: "guess", id: 998, name: "a" });
+  f.game.message(2, { t: "guess", id: 997, name: "b" });
+  f.game.message(2, { t: "guess", id: 996, name: "c" });
+  f.game.message(2, { t: "guess", id, name: "x" });
+  assert.equal(f.game.players.get("b").r.points, 0);
+});

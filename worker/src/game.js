@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   minPoints: 100,
   hintStep: 100,            // each hint shown takes this much off a correct answer
   orderStep: 50,            // each earlier correct guess this round takes this much off
+  wrongStep: 150,           // each of your wrong guesses this song makes your right answer worth this much less (to 0)
   guessLimit: 0,            // 0 = unlimited
   lockoutSeconds: 1,
   roundsPerElimination: 3,  // speed only
@@ -47,7 +48,7 @@ export const DEFAULT_SETTINGS = {
 
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
-  hintStep: [0, 1000], orderStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
+  hintStep: [0, 1000], orderStep: [0, 1000], wrongStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
   roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
 };
 
@@ -58,7 +59,7 @@ export const HINTS = [
   { key: "released", at: 0.4 },
 ];
 const START_DELAY_MS = 1200;        // after everyone has loaded, play starts this much later on every screen
-const LOAD_TIMEOUT_MS = 8_000;      // don't wait longer than this for slow players
+const LOAD_TIMEOUT_MS = 10_000;     // don't wait longer than this for slow players
 const MAX_SWAPS = 3;                // if nobody can play a clip, try this many other songs
 const HOST_GRACE_MS = 15_000;
 const LOBBY_GHOST_MS = 30_000;
@@ -339,9 +340,10 @@ export class RoomGame {
   onPreloaded(p, msg) {
     const n = this.next;
     if (this.phase !== "break" || !n || msg.key !== n.key) return;
-    n.results.set(p.id, msg.ok !== false);
+    // A tab in the background often can't start NicoNico, so its results don't count as votes or failures.
+    n.results.set(p.id, { idx: msg.ok === false ? -1 : mediaIndex(msg.idx), hidden: !!msg.hidden });
     const waiting = [...this.players.values()].filter((q) => q.connected && (q.role === "player" || q.role === "spectator") && !n.results.has(q.id));
-    if (!waiting.length && ![...n.results.values()].some(Boolean) && n.swaps < MAX_SWAPS) {
+    if (!waiting.length && !trusted([...n.results.values()]).some((x) => x.idx >= 0) && n.swaps < MAX_SWAPS) {
       this.system("The next clip wouldn't play for anyone, so I picked another song.");
       this.io.recordFailure?.(n.song.id);
       this.prepareNext(n.swaps + 1);
@@ -351,8 +353,14 @@ export class RoomGame {
   // Loading phase: everyone buffers the clip (paused, muted) and says when they're ready.
   prepareRound(song, pool, swaps = 0, clip = this.clipFor(song)) {
     const { media, offset } = clip;
+    // Everyone plays the same upload (NicoNico and YouTube copies can differ in length and intro).
+    // If the break's preload showed players on different uploads, everyone uses the one most of them have.
+    const results = clip.results ? [...clip.results.values()] : [];
+    const pre = trusted(results).map((x) => x.idx).filter((i) => i >= 0);
+    const all = results.map((x) => x.idx).filter((i) => i >= 0);
+    const useIdx = pre.length && new Set(all).size > 1 ? commonest(pre) : null;
     this.round = {
-      number: this.roundNumber + 1, pool, song, media, offset, swaps,
+      number: this.roundNumber + 1, pool, song, media, offset, swaps, useIdx,
       hints: HINTS.filter((h) => hintValue(song, h.key) !== null).map((h) => h.key),
       revealed: [],
       startedAt: null, endsAt: null,
@@ -369,23 +377,41 @@ export class RoomGame {
 
   onLoaded(p, msg) {
     if (this.phase !== "loading" || !p.r) return;
+    const r = this.round;
+    const idx = msg.ok === false ? -1 : mediaIndex(msg.idx);
+    // An older load from before the room agreed on an upload. (After switching, a player who can't play the agreed
+    // upload falls back to another one and says so with `forced`.)
+    if (idx >= 0 && r.useIdx != null && idx !== r.useIdx && !msg.forced) return;
     p.r.loaded = true;
-    p.r.mediaOk = msg.ok !== false;
+    p.r.mediaOk = idx >= 0;
+    p.r.idx = idx;
+    p.r.hidden = !!msg.hidden;
     this.checkLoaded();
     if (this.phase === "loading") this.broadcast();
   }
 
   checkLoaded() {
     if (this.phase !== "loading") return;
-    const waiting = [...this.players.values()].filter((p) => p.connected && p.r && !p.r.loaded && (p.role === "player" || p.role === "spectator"));
-    if (!waiting.length) this.beginRound(false);
+    const active = [...this.players.values()].filter((p) => p.connected && p.r && (p.role === "player" || p.role === "spectator"));
+    if (active.some((p) => !p.r.loaded)) return;
+    // Players ended up on different uploads (say NicoNico for one, YouTube for another): everyone switches to the
+    // one most players have (ties go to the earlier one, so NicoNico). Done once per round.
+    const r = this.round;
+    const used = trusted(active.map((p) => p.r)).filter((x) => x.mediaOk).map((x) => x.idx);
+    const all = active.filter((p) => p.r.mediaOk).map((p) => p.r.idx);
+    if (r.useIdx == null && used.length && new Set(all).size > 1) {
+      r.useIdx = commonest(used);
+      for (const p of active) if (p.r.mediaOk && p.r.idx !== r.useIdx) p.r.loaded = false;
+      return this.broadcast();
+    }
+    this.beginRound(false);
   }
 
   beginRound(timedOut) {
     if (this.phase !== "loading") return;
     this.clearTimer("loadTimeout");
     const r = this.round;
-    const reported = [...this.players.values()].filter((p) => p.connected && p.r?.loaded);
+    const reported = trusted([...this.players.values()].filter((p) => p.connected && p.r?.loaded), (p) => p.r.hidden);
     // Nobody could play this clip (deleted, region-locked or embedding off everywhere): swap the song.
     if (reported.length && !reported.some((p) => p.r.mediaOk) && r.swaps < MAX_SWAPS) {
       this.system("That clip wouldn't play for anyone, so here's another song.");
@@ -419,6 +445,12 @@ export class RoomGame {
   }
 
   // Worth more the sooner you get it; each hint shown and each player who got it first takes some off.
+  // For a player, each of their wrong guesses this song takes wrongStep more off, down to 0 (guessing every song
+  // by a producer you recognize shouldn't pay).
+  pointsFor(p) {
+    return Math.max(0, this.pointsNow() - (this.settings.wrongStep || 0) * (p.r?.wrong.length || 0));
+  }
+
   pointsNow() {
     const { maxPoints, minPoints, roundSeconds, orderStep, hintStep } = this.settings;
     const r = this.round;
@@ -443,7 +475,7 @@ export class RoomGame {
     r.last = name;
     if (id === this.round.song.id) {
       if (p.alive) {
-        r.points = this.pointsNow();
+        r.points = this.pointsFor(p);
         r.correct = true;
         p.correctCount += 1;
         p.stage += r.points;
@@ -674,7 +706,7 @@ export class RoomGame {
       const hints = {};
       for (const k of r.revealed) hints[k] = hintValue(s, k);
       round = {
-        number: r.number, pool: r.pool, media: r.media, offset: r.offset,
+        number: r.number, pool: r.pool, media: r.media, offset: r.offset, useIdx: r.useIdx ?? null,
         startedAt: r.startedAt, endsAt: r.endsAt, loadUntil: r.loadUntil || null, nextAt: r.nextAt || null,
         lobbyAt: this.phase === "over" ? r.lobbyAt || null : null,
         hintKeys: r.hints, hintAt: Object.fromEntries(HINTS.map((h) => [h.key, h.at])), revealed: r.revealed, hints,
@@ -732,6 +764,21 @@ export function hintValue(song, key) {
   if (key === "released") return song.published || null;
   return null;
 }
+
+// Reports from tabs the player was looking at; background tabs only count if every tab was in the background.
+function trusted(list, isHidden = (x) => x.hidden) {
+  const seen = list.filter((x) => !isHidden(x));
+  return seen.length ? seen : list;
+}
+
+// The value that appears most often; ties go to the smallest.
+function commonest(list) {
+  const count = new Map();
+  for (const x of list) count.set(x, (count.get(x) || 0) + 1);
+  return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+}
+
+const mediaIndex = (i) => (Number.isInteger(i) && i >= 0 && i < 10 ? i : 0);
 
 export function answerOf(s) {
   return {
