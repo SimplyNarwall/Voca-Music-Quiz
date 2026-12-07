@@ -141,6 +141,15 @@ dialog::backdrop { background: #0005; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .vocalists { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; }
 .chip { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); cursor: pointer; }
+.tabs { display: flex; gap: 0; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.tab { font: inherit; font-weight: 600; padding: 6px 16px; margin-bottom: -1px; cursor: pointer; color: var(--dim); background: transparent; border: 1px solid transparent; border-radius: 3px 3px 0 0; }
+.tab:hover:not(:disabled) { color: var(--ink); }
+.tab.on { color: var(--ink); background: var(--panel2); border-color: var(--line); border-bottom-color: var(--panel2); }
+.tab:disabled { cursor: default; }
+.mode-box { margin-top: 10px; }
+.mode-box .tabs { margin-top: 0; }
+.tab-panel { display: grid; gap: 8px; background: var(--panel2); border: 1px solid var(--line); border-top: 0; padding: 8px 10px 10px; }
+.mode-blurb { margin: 0; }
 .singer-add { max-width: 380px; }
 .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 

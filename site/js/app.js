@@ -354,14 +354,18 @@ function syncMedia() {
 }
 
 // ------------------------------------------------------------------ lobby --
-const NUM_FIELDS = [
+const CLIP_FIELDS = [
   ["roundSeconds", "Snippet length (seconds)"],
   ["blurFrom", "Blurred video appears at (% of the snippet)"],
   ["startMin", "Clip starts from (% into the song)"],
   ["startMax", "Clip starts by (% into the song)"],
-  ["rounds", "Songs (ladder)", "ladder"],
-  ["lives", "Lives (royale)", "royale"],
-  ["roundsPerElimination", "Songs per elimination (royale)", "royale"],
+];
+// Shown under the mode tabs: the mode's own settings first, then the scoring and rules both modes use.
+const MODE_TABS = [["ladder", "Points ladder"], ["royale", "Battle royale"]];
+const NUM_FIELDS = [
+  ["rounds", "Number of songs", "ladder"],
+  ["lives", "Lives", "royale"],
+  ["roundsPerElimination", "Songs per elimination", "royale"],
   ["maxPoints", "Points at the start"],
   ["minPoints", "Points at the end"],
   ["hintStep", "Points lost once the release date shows"],
@@ -378,7 +382,6 @@ const FILTER_FIELDS = [
   ["maxScore", "VocaDB rating at most (0 = any)"],
 ];
 
-// The most common singers in the bank, by voicebank family ("Hatsune Miku V4X" counts as Hatsune Miku).
 // Every singer in the bank, most songs first, with voicebank variants merged into one name.
 let singerCache = null;
 function allVocalists() {
@@ -409,7 +412,6 @@ function renderLobby() {
     $("#lobby").replaceChildren(h("section", { class: "panel lobby" },
       h("h2", { id: "lobby-title" }),
       h("div", { class: "settings-grid" },
-        select("mode", "Mode", [["royale", "Battle royale"], ["ladder", "Points ladder"]]),
         select("source", "Play clips from", [["nico", "NicoNico first, YouTube backup"], ["yt", "YouTube first, NicoNico backup"]]),
         check("blur", "Show the video blurred partway through, sharpening to the end"),
         select("comments", "NicoNico comments", [["on", "On whenever the video shows"], ["off", "Off"]])),
@@ -430,12 +432,18 @@ function renderLobby() {
             send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
           } }),
         h("datalist", { id: "singer-list" })),
-      h("h3", { class: "section-label" }, "Clip and scoring"),
-      h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
-        const el = num(k, label);
-        if (only) el.dataset.only = only;
-        return el;
-      })),
+      h("h3", { class: "section-label" }, "Clip"),
+      h("div", { class: "settings-grid" }, CLIP_FIELDS.map(([k, label]) => num(k, label))),
+      h("div", { class: "mode-box" },
+        h("div", { class: "tabs", role: "tablist", "aria-label": "Game mode" }, MODE_TABS.map(([mode, label]) =>
+          h("button", { class: "tab", role: "tab", "data-mode": mode, onclick: () => isHost() && send({ t: "settings", settings: { mode } }) }, label))),
+        h("div", { class: "tab-panel", role: "tabpanel" },
+          h("p", { class: "muted small mode-blurb", id: "mode-blurb" }),
+          h("div", { class: "settings-grid" }, NUM_FIELDS.map(([k, label, only]) => {
+            const el = num(k, label);
+            if (only) el.dataset.only = only;
+            return el;
+          })))),
       h("p", { class: "muted small", id: "bank-note" }),
       h("div", { class: "row", id: "lobby-actions" })));
     lobbyBuilt = true;
@@ -449,6 +457,15 @@ function renderLobby() {
     input.disabled = !host;
   }
   for (const el of document.querySelectorAll("#lobby [data-only]")) el.hidden = el.dataset.only !== s.mode;
+  for (const tab of document.querySelectorAll("#lobby .tab")) {
+    const on = tab.dataset.mode === s.mode;
+    tab.classList.toggle("on", on);
+    tab.setAttribute("aria-selected", on);
+    tab.disabled = !host && !on;
+  }
+  $("#mode-blurb").textContent = s.mode === "ladder"
+    ? "Everyone plays every song. Highest total after the last song wins."
+    : "Every few songs, the lowest scorer loses a life. Last player standing wins.";
   const picked = new Set(s.filters.vocalists || []);
   $("#vocalists").replaceChildren(
     h("span", { class: "muted small" }, picked.size ? "Only songs sung by: " : "Singers (none picked = any): "),
