@@ -347,28 +347,15 @@ export class RoomGame {
     return total > 100 ? list.map(([n, v]) => [n, (v * 100) / total]) : list;
   }
 
-  resetSlots() { this.slotBag = []; this.slotCredit = new Map(); this.retrySlot = undefined; }
+  resetSlots() { this.retrySlot = undefined; }
 
-  // Whose song comes next: a favorite producer's name, or null for the pools/range. Drawn from a shuffled bag
-  // (one game's worth of songs in a ladder, else 20) holding each favorite's exact share, so a 20-song game at
-  // 10 % PinocchioP has exactly 2 of their songs. Fractions carry over to the next bag.
+  // Whose song comes next: a favorite producer's name, or null for the pools/range. Each song is a fresh roll, so a
+  // favorite at 10 % gets 10 % of songs on average (a short game can have a few more or fewer).
   nextSlot() {
     if (this.retrySlot !== undefined) { const x = this.retrySlot; this.retrySlot = undefined; return x; }
-    if (!this.slotBag?.length) {
-      const size = this.settings.mode === "ladder" ? Math.max(10, this.settings.rounds) : 20;
-      this.slotCredit ??= new Map();
-      const bag = [];
-      for (const [name, share] of this.favSlots()) {
-        const credit = (this.slotCredit.get(name) || 0) + (size * share) / 100;
-        const n = Math.min(size - bag.length, Math.floor(credit + 1e-9));
-        this.slotCredit.set(name, credit - n);
-        for (let k = 0; k < n; k++) bag.push(name);
-      }
-      while (bag.length < size) bag.push(null);
-      for (let k = bag.length - 1; k > 0; k--) { const j = Math.floor(this.random() * (k + 1)); [bag[k], bag[j]] = [bag[j], bag[k]]; }
-      this.slotBag = bag;
-    }
-    return this.slotBag.pop();
+    let x = this.random() * 100;
+    for (const [name, share] of this.favSlots()) { if ((x -= share) < 0) return name; }
+    return null;
   }
 
   // One unplayed song: from a favorite producer when it's their turn, else from the pool mix (falling back to other

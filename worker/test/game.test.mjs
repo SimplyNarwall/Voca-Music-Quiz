@@ -323,7 +323,7 @@ test("a custom rank range replaces the pool mix", async () => {
   assert.equal(f.game.pickPool(), "range");
 });
 
-test("favorite producers: each gets exactly its share of songs, and pool songs leave them out", async () => {
+test("favorite producers: each gets its share of songs on average, and pool songs leave them out", async () => {
   const calls = [];
   const f = fakeRoom();
   const load = f.game.io.loadSong;
@@ -333,7 +333,9 @@ test("favorite producers: each gets exactly its share of songs, and pool songs l
   f.game.message(1, { t: "settings", settings: { mode: "ladder", rounds: 20, filters: { favProducers: ["iyowa", "PinocchioP"] }, favShares: { iyowa: 25 } } });
   assert.deepEqual(f.game.settings.favShares, { iyowa: 25, PinocchioP: 10 });   // new favorites start at 10 %
   const count = new Map();
-  for (let i = 0; i < 40; i++) {
+  let roll = 0;
+  f.game.random = () => ((roll++ * 0.37) % 1);   // spread evenly over 0..1
+  for (let i = 0; i < 400; i++) {
     calls.length = 0;
     const picked = await f.game.pickSong();
     const first = calls[0];
@@ -342,7 +344,7 @@ test("favorite producers: each gets exactly its share of songs, and pool songs l
     assert.equal(picked.slot, first.pool === "fav" ? who : null);
     if (first.pool !== "fav") assert.deepEqual(first.filters.avoidProducers, ["iyowa", "PinocchioP"]);
   }
-  assert.deepEqual(Object.fromEntries(count), { iyowa: 10, PinocchioP: 4, pools: 26 });   // 25 % and 10 % of 40
+  assert.ok(Math.abs(count.get("iyowa") - 100) <= 12 && Math.abs(count.get("PinocchioP") - 40) <= 8, JSON.stringify([...count]));   // ~25 % and ~10 % of 400
   // Dropping a favorite drops its share; 0 % means it plays like any other producer.
   f.game.message(1, { t: "settings", settings: { filters: { favProducers: ["iyowa"] }, favShares: { iyowa: 0 } } });
   assert.deepEqual(f.game.settings.favShares, { iyowa: 0 });

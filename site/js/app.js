@@ -577,7 +577,7 @@ function renderLobby() {
           } }),
         h("datalist", { id: "singer-list" })),
       h("h3", { class: "section-label" }, "Favorite producers"),
-      h("p", { class: "muted small" }, "Give producers their own share of the songs, from any rank. Exactly that share of each game's songs is theirs; the other songs come from the pools above and never include them."),
+      h("p", { class: "muted small" }, "Give producers their own share of the songs, from any rank. Each song has that chance of being theirs; the other songs come from the pools above and never include them."),
       h("div", { class: "fav-list", id: "fav-shares" }),
       h("div", { class: "vocalists", id: "fav-producers" }),
       h("label", { class: "setting singer-add", id: "producer-add" }, h("span", {}, "Add any producer from the bank (type to search)"),
