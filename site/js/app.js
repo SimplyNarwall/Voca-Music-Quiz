@@ -230,7 +230,7 @@ function connect() {
       render();
     }
     else if (msg.t === "chat") addChat(msg.entry);
-    else if (msg.t === "welcome") { $("#chat-log").replaceChildren(); msg.chat.forEach(addChat); }
+    else if (msg.t === "welcome") { $("#chat-log").replaceChildren(); msg.chat.forEach(addChat); reloadIfUpdated(); }
     else if (msg.t === "error") { window.vqDebug?.("server error:", msg.error); toast(msg.error === "room is full" ? "That room is full." : msg.error); }
     else if (msg.t === "closed") showLanding("The room closed because everyone left.");
   });
@@ -302,6 +302,19 @@ function addChat(entry) {
     : h("li", { class: `sys ${entry.kind}` }, entry.text));
   while (log.children.length > 120) log.firstChild.remove();
   if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+// After a redeploy, a tab that was already open reconnects to the new server but still runs the old page, and the
+// two disagree about settings (Ethan's favorite % kept snapping back to 0). So each (re)connect checks whether the
+// page's code changed since this tab loaded it, and reloads if so (a reload keeps your seat).
+const pageTag = async () => {
+  try { const res = await fetch(new URL("./app.js", import.meta.url), { method: "HEAD", cache: "no-store" }); return res.headers.get("etag") || res.headers.get("last-modified"); }
+  catch { return null; }
+};
+const firstTag = pageTag();
+async function reloadIfUpdated() {
+  const [was, now] = await Promise.all([firstTag, pageTag()]);
+  if (was && now && was !== now) location.reload();
 }
 
 // ----------------------------------------------------------------- render --
