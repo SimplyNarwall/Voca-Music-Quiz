@@ -523,6 +523,7 @@ function renderLobby() {
       h("div", { class: "settings-grid" },
         select("source", "Play clips from", [["nico", "NicoNico first, YouTube backup"], ["yt", "YouTube first, NicoNico backup"]]),
         check("blur", "Show the video blurred partway through, sharpening to the end"),
+        check("popHint", "Show popularity (rank, views, favorites, likes, score) while guessing"),
         select("comments", "NicoNico comments", [["on", "On whenever the video shows"], ["off", "Off"]])),
       h("h3", { class: "section-label" }, "Which songs"),
       h("div", { class: "settings-grid" },
@@ -676,11 +677,14 @@ function renderHints() {
   const r = state.round;
   if (!r) { $("#hints").replaceChildren(); return; }
   const secs = state.settings.roundSeconds;
+  const pop = r.popularity && !r.answer
+    ? h("div", { class: "hint open" }, h("span", { class: "hint-label" }, "Popularity"), h("span", {}, songFactsText(r.popularity)))
+    : null;
   $("#hints").replaceChildren(...r.hintKeys.map((k) => {
     const v = r.hints[k];
     const text = v == null ? `shows at ${Math.round(r.hintAt[k] * secs)}s` : Array.isArray(v) ? v.join(", ") : v;
     return h("div", { class: `hint ${v == null ? "locked" : "open"}` }, h("span", { class: "hint-label" }, HINT_LABEL[k] || k), h("span", {}, text));
-  }));
+  }), ...(pop ? [pop] : []));
 }
 
 function renderGuessBox() {
@@ -759,8 +763,12 @@ function makePicker() {
       h("button", { class: "btn small", id: "skip-btn", onclick: () => send({ t: "skip" }) }, "Vote to skip")));
 }
 
-// VocaDB's numbers for the song: popularity rank, favorites, likes (score = 3 per favorite + 2 per like), score.
+// VocaDB's numbers for the song (also shown as the popularity hint while guessing): popularity rank, favorites, likes (score = 3 per favorite + 2 per like), score.
 function songFacts(a) {
+  return h("div", { class: "song-facts" }, songFactsText(a));
+}
+
+function songFactsText(a) {
   const facts = [a.rank ? `#${fmt(a.rank)} most viewed` : "Outside the top 1,500"];
   facts.push(a.views?.total ? `▶ ${fmt(a.views.total)} views (YouTube ${fmt(a.views.yt)} + NicoNico ${fmt(a.views.nico)})` : "▶ views not counted yet");
   if (a.favorites != null) {
@@ -769,7 +777,7 @@ function songFacts(a) {
     facts.push(`👍 ${fmt(likes)} likes`);
   }
   if (a.score) facts.push(`rating score ${fmt(a.score)}`);
-  return h("div", { class: "song-facts" }, facts.join(" · "));
+  return facts.join(" · ");
 }
 
 function renderAnswer() {

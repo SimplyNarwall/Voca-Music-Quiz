@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   startMax: 60,
   blur: true,               // the video stays hidden, then appears blurred at blurFrom % of the snippet and sharpens
   blurFrom: 50,
+  popHint: true,            // show the song's popularity numbers (rank, views, favorites, likes, score) from the start of each song
   comments: "on",           // NicoNico viewer comments: "on" (whenever the video shows) or "off"
   roundSeconds: 30,         // the snippet length: how long the clip plays and you can guess
   maxPoints: 1000,
@@ -233,6 +234,7 @@ export class RoomGame {
     if (["pools", "range"].includes(s.poolMode)) next.poolMode = s.poolMode;
     if (SOURCES.includes(s.source)) next.source = s.source;
     if (typeof s.blur === "boolean") next.blur = s.blur;
+    if (typeof s.popHint === "boolean") next.popHint = s.popHint;
     if (["on", "off"].includes(s.comments)) next.comments = s.comments;
     if (s.filters && typeof s.filters === "object") {
       const f = s.filters, nf = { ...next.filters };
@@ -756,6 +758,8 @@ export class RoomGame {
         lobbyAt: this.phase === "over" ? r.lobbyAt || null : null,
         hintKeys: r.hints, hintAt: Object.fromEntries(HINTS.map((h) => [h.key, h.at])), revealed: r.revealed, hints,
         answer: showAnswer ? { ...answerOf(s), stats: r.stats || null } : null,
+        // Popularity numbers are a free hint, visible from the start (no points lost): they don't name the song.
+        popularity: this.settings.popHint ? popularityOf(s) : null,
         next: this.phase === "break" && this.next ? { key: this.next.key, media: this.next.media, offset: this.next.offset } : null,
         endedBy: showAnswer ? r.endedBy : null,
         pointsNow: inRound && this.io.now() >= r.startedAt ? this.pointsNow() : null,
@@ -829,14 +833,20 @@ const mediaIndex = (i) => (Number.isInteger(i) && i >= 0 && i < 10 ? i : 0);
 // The original title is shown in romaji when there is one (Ethan reads romaji, not Japanese script).
 const mainTitle = (s) => (s.mainTitle === "orig" && s.original ? s.romaji || s.original : s.title);
 
+// rank = place by total views among the banked top songs (null outside the top 1500).
+export function popularityOf(s) {
+  return {
+    rank: Number.isInteger(s.rank) ? s.rank : null, score: s.score || 0,
+    favorites: Number.isInteger(s.favorites) ? s.favorites : null,
+    views: s.views && Number.isFinite(s.views.total) ? { total: s.views.total, yt: s.views.yt || 0, nico: s.views.nico || 0 } : null,
+  };
+}
+
 export function answerOf(s) {
   return {
     id: s.id, title: s.title, original: s.original || null, romaji: s.romaji || null, mainTitle: s.mainTitle || "en",
     artist: s.artist || null, producers: s.producers || [], vocalists: s.vocalists || [],
     published: s.published || null,
-    // Numbers for the reveal. rank = place by total views among the banked top songs (null outside the top 1500).
-    rank: Number.isInteger(s.rank) ? s.rank : null, score: s.score || 0,
-    favorites: Number.isInteger(s.favorites) ? s.favorites : null,
-    views: s.views && Number.isFinite(s.views.total) ? { total: s.views.total, yt: s.views.yt || 0, nico: s.views.nico || 0 } : null,
+    ...popularityOf(s),
   };
 }

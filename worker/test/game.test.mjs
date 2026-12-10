@@ -340,3 +340,21 @@ test("favorite producers: favPercent decides how often the fav pool is tried fir
   await f.game.pickSong();
   assert.notEqual(pools[0], "fav");
 });
+
+test("popularity numbers show from the start of a song (no points lost) unless turned off", async () => {
+  const songs = SONGS.map((s) => ({ ...s, rank: 42, score: 109, favorites: 17, views: { total: 300, yt: 200, nico: 100 } }));
+  const run = async (settings) => {
+    const f = fakeRoom(songs);
+    f.game.connect(1);
+    f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
+    f.game.message(1, { t: "settings", settings: { mode: "ladder", ...settings } });
+    f.game.message(1, { t: "start" });
+    await f.flush();
+    return f.last(1).round;
+  };
+  const on = await run({});
+  assert.deepEqual(on.popularity, { rank: 42, score: 109, favorites: 17, views: { total: 300, yt: 200, nico: 100 } });
+  assert.equal(on.answer, null);
+  assert.deepEqual(on.revealed, []);
+  assert.equal((await run({ popHint: false })).popularity, null);
+});
