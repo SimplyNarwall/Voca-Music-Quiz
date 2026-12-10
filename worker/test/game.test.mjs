@@ -74,8 +74,8 @@ test("points fall over time and step down per hint; correct answer ends the roun
   await f.advance(30_000 * 0.6);   // the release date hint shown, 60% of the time gone
   f.game.message(2, { t: "guess", id: 1, name: "Song 1" });
   const bo = f.game.players.get("b");
-  // 100 + 900 * 0.4 - 1 hint * 100 - video shown * 100 - 1 earlier correct * 50 = 210
-  assert.equal(bo.r.points, 210);
+  // 300 + 700 * 0.4 - 1 hint * 100 - video shown * 100 - 1 earlier correct * 50 = 330
+  assert.equal(bo.r.points, 330);
   assert.equal(f.game.phase, "break");
   assert.equal(f.last(1).round.answer.title, "Song 1");
 });

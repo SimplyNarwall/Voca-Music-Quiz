@@ -31,19 +31,19 @@ export const DEFAULT_SETTINGS = {
   // Those songs come from the artist at any rank; the rest come from the pools/range, minus those artists' songs.
   favShares: {},
   source: "nico",           // which upload to try first; the other is the backup
-  startMin: 10,             // the clip starts somewhere between these points of the song, in %
-  startMax: 60,
+  startMin: 0,              // the clip starts somewhere between these points of the song, in %
+  startMax: 70,
   blur: true,               // the video stays hidden, then appears blurred at blurFrom % of the snippet and sharpens
   blurFrom: 50,
   popHint: true,            // show the song's popularity numbers (rank, views, favorites, likes, score) from the start of each song
   comments: "on",           // NicoNico viewer comments: "on" (whenever the video shows) or "off"
   roundSeconds: 30,         // the snippet length: how long the clip plays and you can guess
   maxPoints: 1000,
-  minPoints: 100,
+  minPoints: 300,
   hintStep: 100,            // each hint shown takes this much off a correct answer
   orderStep: 50,            // each earlier correct guess this round takes this much off
   videoStep: 100,           // taken off once the blurred video appears (if the video hint is on)
-  wrongStep: 150,           // each of your wrong guesses this song makes your right answer worth this much less (to 0)
+  wrongStep: 50,            // each of your wrong guesses this song makes your right answer worth this much less (to 0)
   guessLimit: 0,            // 0 = unlimited
   lockoutSeconds: 1,
   roundsPerElimination: 3,  // speed only
