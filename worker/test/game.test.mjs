@@ -323,22 +323,54 @@ test("a custom rank range replaces the pool mix", async () => {
   assert.equal(f.game.pickPool(), "range");
 });
 
-test("favorite producers: favPercent decides how often the fav pool is tried first", async () => {
-  const pools = [];
+test("favorite producers: each gets exactly its share of songs, and pool songs leave them out", async () => {
+  const calls = [];
   const f = fakeRoom();
   const load = f.game.io.loadSong;
-  f.game.io.loadSong = async (pool, exclude, filters) => { pools.push(pool); return load(pool, exclude, filters); };
+  f.game.io.loadSong = async (pool, exclude, filters) => { calls.push({ pool, filters }); return load(pool, exclude, filters); };
   f.game.connect(1);
   f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
-  f.game.message(1, { t: "settings", settings: { favPercent: 100, filters: { favProducers: ["iyowa"] } } });
-  assert.equal(f.game.settings.favPercent, 100);
-  assert.deepEqual(f.game.settings.filters.favProducers, ["iyowa"]);
+  f.game.message(1, { t: "settings", settings: { mode: "ladder", rounds: 20, filters: { favProducers: ["iyowa", "PinocchioP"] }, favShares: { iyowa: 25 } } });
+  assert.deepEqual(f.game.settings.favShares, { iyowa: 25, PinocchioP: 10 });   // new favorites start at 10 %
+  const count = new Map();
+  for (let i = 0; i < 40; i++) {
+    calls.length = 0;
+    const picked = await f.game.pickSong();
+    const first = calls[0];
+    const who = first.pool === "fav" ? first.filters.favProducers.join() : "pools";
+    count.set(who, (count.get(who) || 0) + 1);
+    assert.equal(picked.slot, first.pool === "fav" ? who : null);
+    if (first.pool !== "fav") assert.deepEqual(first.filters.avoidProducers, ["iyowa", "PinocchioP"]);
+  }
+  assert.deepEqual(Object.fromEntries(count), { iyowa: 10, PinocchioP: 4, pools: 26 });   // 25 % and 10 % of 40
+  // Dropping a favorite drops its share; 0 % means it plays like any other producer.
+  f.game.message(1, { t: "settings", settings: { filters: { favProducers: ["iyowa"] }, favShares: { iyowa: 0 } } });
+  assert.deepEqual(f.game.settings.favShares, { iyowa: 0 });
+  calls.length = 0;
   await f.game.pickSong();
-  assert.equal(pools[0], "fav");
-  pools.length = 0;
-  f.game.message(1, { t: "settings", settings: { favPercent: 0 } });
-  await f.game.pickSong();
-  assert.notEqual(pools[0], "fav");
+  assert.notEqual(calls[0].pool, "fav");
+  assert.deepEqual(calls[0].filters.avoidProducers, []);
+});
+
+test("favorite shares over 100 % are scaled so only favorites play", async () => {
+  const f = fakeRoom();
+  f.game.connect(1);
+  f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
+  f.game.message(1, { t: "settings", settings: { filters: { favProducers: ["iyowa", "frog96"] }, favShares: { iyowa: 100, frog96: 100 } } });
+  const pools = [];
+  const load = f.game.io.loadSong;
+  f.game.io.loadSong = async (pool, exclude, filters) => { pools.push(pool); return load(pool, exclude, filters); };
+  for (let i = 0; i < 20; i++) await f.game.pickSong();
+  assert.ok(pools.every((p) => p === "fav"));
+});
+
+test("ban list settings are kept clean", async () => {
+  const f = fakeRoom();
+  f.game.connect(1);
+  f.game.message(1, { t: "join", playerId: "a", name: "Ann" });
+  f.game.message(1, { t: "settings", settings: { filters: { banSongs: [5, "7", 5, -1, "x"], banProducers: ["wowaka", "wowaka", ""] } } });
+  assert.deepEqual(f.game.settings.filters.banSongs, [5, 7]);
+  assert.deepEqual(f.game.settings.filters.banProducers, ["wowaka"]);
 });
 
 test("popularity numbers show from the start of a song (no points lost) unless turned off", async () => {

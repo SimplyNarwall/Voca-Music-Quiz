@@ -171,6 +171,16 @@ dialog::backdrop { background: #0005; }
 .range-row { display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
 .range-row input { width: 100%; accent-color: var(--accent); }
 .singer-add { max-width: 380px; }
+.fav-list { display: grid; gap: 4px; }
+.fav-row { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.fav-name { min-width: 120px; font-weight: 600; }
+.fav-row input { width: 64px; }
+.ban-song { position: relative; }
+.ban-results { display: grid; position: absolute; top: 100%; left: 0; right: 0; z-index: 5; }
+.ban-hit { font: inherit; font-size: 13px; text-align: left; padding: 3px 6px; border: 1px solid var(--line); border-top: 0; background: var(--panel2); color: var(--ink); cursor: pointer; }
+.ban-hit:first-child { border-top: 1px solid var(--line); }
+.ban-hit:hover { background: var(--panel); }
 .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { .media, .timebar i { transition: none; } }
+.ban-add { align-items: start; }

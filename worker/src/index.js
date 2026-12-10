@@ -128,18 +128,18 @@ async function pruneRanks(request, env) {
   return json({ ok: true, unranked: res.meta?.changes ?? 0 });
 }
 
-// Songs the lobby's pools and filters can pick from (each song once, even if it's in several pools).
+// Songs the lobby's pools, favorites and filters can pick from (each song once, even if it's in several pools).
 async function countMatching(request, env) {
-  const { odds = {}, filters = {}, poolMode, favPercent = 0 } = await readJson(request);
+  const { odds = {}, filters = {}, poolMode, favShares = {} } = await readJson(request);
+  const favs = (filters.favProducers || []).filter((n) => Number(favShares[n]) > 0);
+  const favTotal = favs.reduce((a, n) => a + Number(favShares[n]), 0);
   let pools = poolMode === "range" ? ["range"] : Object.keys(POOL_RANK).concat("random").filter((k) => Number(odds[k]) > 0);
-  const favs = (filters.favProducers || []).length && Number(favPercent) > 0;
-  if (favs) pools = Number(favPercent) >= 100 ? ["fav"] : [...pools, "fav"];
-  if (!pools.length) return json({ n: 0 });
-  const parts = pools.map((k) => bankFilter(k, { rankFrom: filters.rankFrom, rankTo: filters.rankTo, favProducers: filters.favProducers }));
-  const extra = bankFilter("random", filters);   // just for the filter clauses (its first clause is the pool)
-  const where = [`(${parts.map((x) => x.where.join(" AND ")).join(" OR ")})`, ...extra.where.slice(1)];
-  const args = [...parts.flatMap((x) => x.args), ...extra.args];
-  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM bank WHERE ${where.join(" AND ")}`).bind(...args).first();
+  if (favTotal >= 100) pools = [];                      // only the favorites play
+  const parts = pools.map((k) => bankFilter(k, { ...filters, avoidProducers: favs }));
+  if (favs.length) parts.push(bankFilter("fav", { ...filters, favProducers: favs }));
+  if (!parts.length) return json({ n: 0 });
+  const where = parts.map((x) => `(${x.where.join(" AND ")})`).join(" OR ");
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM bank WHERE ${where}`).bind(...parts.flatMap((x) => x.args)).first();
   return json({ n: row.n }, 200, { "Cache-Control": "no-store" });
 }
 
@@ -149,7 +149,7 @@ async function bankStatus(request, env) {
   for (const [pool, n] of Object.entries(POOL_RANK)) {
     counts[pool] = (await env.DB.prepare("SELECT COUNT(*) AS n FROM bank WHERE rank IS NOT NULL AND rank <= ?").bind(n).first()).n;
   }
-  counts.random = (await env.DB.prepare("SELECT COUNT(*) AS n FROM bank WHERE sample = 1").first()).n;
+  { const r = bankFilter("random"); counts.random = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM bank WHERE ${r.where.join(" AND ")}`).bind(...r.args).first()).n; }
   counts.total = (await env.DB.prepare("SELECT COUNT(*) AS n FROM bank").first()).n;
   counts.skippedBrokenVideos = (await env.DB.prepare("SELECT COUNT(*) AS n FROM song_stats WHERE fail_streak >= ?").bind(MAX_FAIL_STREAK).first()).n;
   counts.played = (await env.DB.prepare("SELECT COUNT(*) AS n FROM song_stats WHERE plays > 0").first()).n;

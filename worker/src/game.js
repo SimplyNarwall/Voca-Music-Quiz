@@ -25,8 +25,11 @@ export const DEFAULT_SETTINGS = {
   odds: { easy: 30, medium: 50, hard: 20, random: 0 },
   // Song filters, like AMQ's lobby sliders. Applied on top of the pools. 0 = no limit.
   poolMode: "pools",        // "pools" = the easy/medium/hard/random mix below; "range" = VocaDB rank rankFrom..rankTo
-  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [], rankFrom: 1, rankTo: 1500, favProducers: [] },
-  favPercent: 0,            // this share of songs (%) comes from filters.favProducers, the rest from the pools/range
+  filters: { yearFrom: 0, yearTo: 0, minScore: 0, maxScore: 0, vocalists: [], rankFrom: 1, rankTo: 1500, favProducers: [],
+             banSongs: [], banProducers: [] },   // the ban list: these songs, and every song by these producers, never play
+  // Favorite producers (filters.favProducers) each get their own share of songs, in %: { "PinocchioP": 10 }.
+  // Those songs come from the artist at any rank; the rest come from the pools/range, minus those artists' songs.
+  favShares: {},
   source: "nico",           // which upload to try first; the other is the backup
   startMin: 10,             // the clip starts somewhere between these points of the song, in %
   startMax: 60,
@@ -53,7 +56,7 @@ export const DEFAULT_SETTINGS = {
 const LIMITS = {
   rounds: [3, 50], blurFrom: [0, 95], startMin: [0, 95], startMax: [0, 95], roundSeconds: [10, 120], maxPoints: [100, 5000], minPoints: [0, 5000],
   hintStep: [0, 1000], orderStep: [0, 1000], wrongStep: [0, 1000], videoStep: [0, 1000], guessLimit: [0, 20], lockoutSeconds: [0, 10],
-  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12], favPercent: [0, 100],
+  roundsPerElimination: [1, 10], lives: [1, 10], speedLives: [1, 5], breakSeconds: [5, 60], maxPlayers: [2, 12],
 };
 
 // Hints that appear at these fractions of the round, each taking hintStep off a correct answer.
@@ -64,6 +67,8 @@ export const HINTS = [
 ];
 const START_DELAY_MS = 1200;        // after everyone has loaded, play starts this much later on every screen
 const LOAD_TIMEOUT_MS = 10_000;     // don't wait longer than this for slow players
+const MAX_FAVS = 20, MAX_BAN_PRODUCERS = 50, MAX_BAN_SONGS = 500;
+const DEFAULT_FAV_SHARE = 10;       // % of songs a newly picked favorite producer gets
 const MAX_SWAPS = 3;                // if nobody can play a clip, try this many other songs
 const HOST_GRACE_MS = 15_000;
 const LOBBY_GHOST_MS = 30_000;
@@ -92,6 +97,7 @@ export class RoomGame {
     this.roundNumber = 0;
     this.roundsSinceElimination = 0;
     this.used = new Set();
+    this.resetSlots();
     this.next = null;            // the song everyone buffers during the break
     this.gameNumber = 0;         // bumped when a game ends, so a song lookup still in flight is dropped
     this.nextToken = 0;
@@ -158,6 +164,7 @@ export class RoomGame {
       case "settings": return this.onSettings(p, msg);
       case "start": return this.onStart(p);
       case "lobby": return this.onBackToLobby(p);
+      case "ban": return this.onBan(p, msg);
       case "ping": return this.io.send(connId, { t: "pong", now: this.io.now() });
     }
   }
@@ -247,15 +254,26 @@ export class RoomGame {
       if (f.rankTo !== undefined) nf.rankTo = num(f.rankTo, 1, 1500) || 1500;
       if (nf.rankFrom > nf.rankTo) [nf.rankFrom, nf.rankTo] = [nf.rankTo, nf.rankFrom];
       if (Array.isArray(f.vocalists)) nf.vocalists = [...new Set(f.vocalists.map((v) => clean(v, 40)).filter(Boolean))].slice(0, 20);
-      if (Array.isArray(f.favProducers)) nf.favProducers = [...new Set(f.favProducers.map((v) => clean(v, 60)).filter(Boolean))].slice(0, 20);
+      if (Array.isArray(f.favProducers)) nf.favProducers = [...new Set(f.favProducers.map((v) => clean(v, 60)).filter(Boolean))].slice(0, MAX_FAVS);
+      if (Array.isArray(f.banProducers)) nf.banProducers = [...new Set(f.banProducers.map((v) => clean(v, 60)).filter(Boolean))].slice(0, MAX_BAN_PRODUCERS);
+      if (Array.isArray(f.banSongs)) nf.banSongs = [...new Set(f.banSongs.map(Number).filter((v) => Number.isInteger(v) && v > 0))].slice(0, MAX_BAN_SONGS);
       next.filters = nf;
     }
+    // Every favorite has a share (new ones start at DEFAULT_FAV_SHARE %); producers no longer picked lose theirs.
+    const shares = {};
+    const asked = s.favShares && typeof s.favShares === "object" ? s.favShares : {};
+    for (const name of next.filters.favProducers) {
+      const v = asked[name] ?? next.favShares?.[name] ?? DEFAULT_FAV_SHARE;
+      shares[name] = Math.round(Math.min(100, Math.max(0, Number(v) || 0)));
+    }
+    next.favShares = shares;
     if (s.odds) {
       const o = {};
       for (const k of POOLS) o[k] = Math.max(0, Math.min(100, Math.round(Number(s.odds[k]) || 0)));
       if (POOLS.some((k) => o[k] > 0)) next.odds = o;
     }
     this.settings = next;
+    this.resetSlots();
     for (const q of this.players.values()) q.lives = this.startLives();
     this.broadcast();
   }
@@ -271,6 +289,7 @@ export class RoomGame {
       return this.io.send(this.connOf(p.id), { t: "error", error: `need at least ${this.minPlayers()} players` });
     }
     this.resetPlayers();
+    this.resetSlots();
     this.roundNumber = 0;
     this.roundsSinceElimination = 0;
     this.lastEliminated = [];
@@ -283,6 +302,18 @@ export class RoomGame {
       if (!q.connected) { this.players.delete(id); continue; }
       Object.assign(q, { role: "player", alive: true, lives: this.startLives(), stage: 0, total: 0, place: null, r: null, correctCount: 0, outRound: null, ready: false });
     }
+  }
+
+  // The host can ban the song just revealed (or any song id) at any time, not only in the lobby.
+  onBan(p, msg) {
+    if (p.id !== this.hostId) return;
+    const id = Number(msg.songId);
+    const list = this.settings.filters.banSongs || [];
+    if (!Number.isInteger(id) || id <= 0 || list.includes(id) || list.length >= MAX_BAN_SONGS) return;
+    this.settings.filters.banSongs = [...list, id];
+    const song = this.round?.song?.id === id ? this.round.song : null;
+    this.system(`${p.name} (host) put ${song ? `"${song.title}"` : "a song"} on the ban list`);
+    this.broadcast();
   }
 
   // The host can end a game any time and take everyone back to the lobby.
@@ -308,25 +339,65 @@ export class RoomGame {
   }
 
   // --------------------------------------------------------------- rounds --
-  // One unplayed song from the pool mix (falls back to other pools, then allows repeats).
+  // Favorite producers with a share above 0, as [name, share %]. Shares adding up to more than 100 are scaled down.
+  favSlots() {
+    const s = this.settings;
+    const list = (s.filters.favProducers || []).map((n) => [n, Number(s.favShares?.[n]) || 0]).filter(([, v]) => v > 0);
+    const total = list.reduce((a, [, v]) => a + v, 0);
+    return total > 100 ? list.map(([n, v]) => [n, (v * 100) / total]) : list;
+  }
+
+  resetSlots() { this.slotBag = []; this.slotCredit = new Map(); this.retrySlot = undefined; }
+
+  // Whose song comes next: a favorite producer's name, or null for the pools/range. Drawn from a shuffled bag
+  // (one game's worth of songs in a ladder, else 20) holding each favorite's exact share, so a 20-song game at
+  // 10 % PinocchioP has exactly 2 of their songs. Fractions carry over to the next bag.
+  nextSlot() {
+    if (this.retrySlot !== undefined) { const x = this.retrySlot; this.retrySlot = undefined; return x; }
+    if (!this.slotBag?.length) {
+      const size = this.settings.mode === "ladder" ? Math.max(10, this.settings.rounds) : 20;
+      this.slotCredit ??= new Map();
+      const bag = [];
+      for (const [name, share] of this.favSlots()) {
+        const credit = (this.slotCredit.get(name) || 0) + (size * share) / 100;
+        const n = Math.min(size - bag.length, Math.floor(credit + 1e-9));
+        this.slotCredit.set(name, credit - n);
+        for (let k = 0; k < n; k++) bag.push(name);
+      }
+      while (bag.length < size) bag.push(null);
+      for (let k = bag.length - 1; k > 0; k--) { const j = Math.floor(this.random() * (k + 1)); [bag[k], bag[j]] = [bag[j], bag[k]]; }
+      this.slotBag = bag;
+    }
+    return this.slotBag.pop();
+  }
+
+  // One unplayed song: from a favorite producer when it's their turn, else from the pool mix (falling back to other
+  // pools). Pool songs never include the favorites' songs, so each favorite shows up exactly as often as its share.
   async pickSong() {
+    const s = this.settings;
+    const slot = this.nextSlot();
+    const favs = this.favSlots().map(([n]) => n);
     const pool = this.pickPool();
     // A rank range is exact: no falling back to other pools.
-    let order = pool === "range" ? ["range"] : [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
-    // Favorite producers: favPercent % of songs are theirs (any rank, other filters still apply). At 100 % only theirs.
-    const s = this.settings;
-    if (s.filters.favProducers?.length && s.favPercent > 0) {
-      if (s.favPercent >= 100) order = ["fav"];
-      else if (this.random() * 100 < s.favPercent) order = ["fav", ...order];
-    }
+    const pools = pool === "range" ? ["range"] : [pool, ...["medium", "easy", "hard", "random"].filter((x) => x !== pool)];
+    const poolFilters = { ...s.filters, avoidProducers: favs };
+    const tries = slot ? [["fav", { ...s.filters, favProducers: [slot] }]] : pools.map((x) => [x, poolFilters]);
+    // Last resort when nothing at all matches: any favorite's or pool song, so the game still runs.
+    const fallback = slot ? pools.map((x) => [x, poolFilters]) : favs.length ? [["fav", { ...s.filters, favProducers: favs }]] : [];
     // Everything that matches has been played: start over, but keep the most recent half off-limits so
     // repeats come back least-recently-played first and never twice in a row.
     const recent = () => { const n = Math.floor(this.used.size / 2); return n ? [...this.used].slice(-n) : []; };
-    for (const attempt of [[...this.used], null]) {
-      if (attempt === null) this.used = new Set(recent());
-      for (const x of order) {
-        const song = await this.io.loadSong(x, attempt ?? [...this.used], this.settings.filters);
-        if (song) { this.used.delete(song.id); this.used.add(song.id); return { song, pool: x }; }   // newest last
+    for (const list of [tries, fallback]) {
+      for (const attempt of [[...this.used], null]) {
+        const exclude = attempt ?? recent();
+        for (const [x, filters] of list) {
+          const song = await this.io.loadSong(x, exclude, filters);
+          if (song) {
+            if (attempt === null) this.used = new Set(exclude);
+            this.used.delete(song.id); this.used.add(song.id);   // newest last
+            return { song, pool: x, slot: list === tries ? slot : null };
+          }
+        }
       }
     }
     return null;
@@ -338,7 +409,7 @@ export class RoomGame {
     // Normally the next song was picked during the break and everyone has already buffered it.
     const next = swaps === 0 ? this.next : null;
     this.next = null;
-    if (next) return this.prepareRound(next.song, next.pool, next.swaps, next);
+    if (next) return this.prepareRound(next.song, next.pool, next.swaps, next, next.slot);
     this.loadingSong = true;
     const game = this.gameNumber;
     try {
@@ -350,7 +421,7 @@ export class RoomGame {
         this.system("No songs in the bank match these settings (check the filters), so the game can't start.");
         return this.broadcast();
       }
-      this.prepareRound(picked.song, picked.pool, swaps);
+      this.prepareRound(picked.song, picked.pool, swaps, undefined, picked.slot);
     } finally {
       this.loadingSong = false;
     }
@@ -385,17 +456,18 @@ export class RoomGame {
     if (!waiting.length && !trusted([...n.results.values()]).some((x) => x.idx >= 0) && n.swaps < MAX_SWAPS) {
       this.system("The next clip wouldn't play for anyone, so I picked another song.");
       this.io.recordFailure?.(n.song.id);
+      this.retrySlot = n.slot;   // the replacement takes the same turn (a favorite's, or the pools')
       this.prepareNext(n.swaps + 1);
     }
   }
 
   // Loading phase: everyone buffers the clip (paused, muted) and says when they're ready.
-  prepareRound(song, pool, swaps = 0, clip = this.clipFor(song)) {
+  prepareRound(song, pool, swaps = 0, clip = this.clipFor(song), slot = null) {
     const { media, offset } = clip;
     // Everyone plays the same upload (NicoNico and YouTube copies can differ in length and intro).
     const useIdx = null;   // each player plays the first upload that works for them (see SHARE_UPLOAD)
     this.round = {
-      number: this.roundNumber + 1, pool, song, media, offset, swaps, useIdx,
+      number: this.roundNumber + 1, pool, slot, song, media, offset, swaps, useIdx,
       hints: HINTS.filter((h) => hintValue(song, h.key) !== null).map((h) => h.key),
       revealed: [],
       startedAt: null, endsAt: null,
@@ -451,6 +523,7 @@ export class RoomGame {
     if (reported.length && !reported.some((p) => p.r.mediaOk) && r.swaps < MAX_SWAPS) {
       this.system("That clip wouldn't play for anyone, so here's another song.");
       this.io.recordFailure?.(r.song.id);
+      this.retrySlot = r.slot;
       this.startRound(r.swaps + 1);
       return;
     }
@@ -704,7 +777,7 @@ export class RoomGame {
         if (p.r && p.r.points) { p.stage -= p.r.points; p.total -= p.r.points; }
         if (p.r && p.r.correct) p.correctCount = Math.max(0, p.correctCount - 1);
       }
-      this.prepareRound(this.round.song, this.round.pool, this.round.swaps);
+      this.prepareRound(this.round.song, this.round.pool, this.round.swaps, undefined, this.round.slot);
     } else {
       this.phase = "break";
       this.startRound();

@@ -506,6 +506,32 @@ function allProducers() {
   return names;
 }
 const setFavs = (list) => send({ t: "settings", settings: { filters: { favProducers: [...list] } } });
+const producerNamed = (text) => { const want = text.trim().toLowerCase(); return allProducers().find((v) => v.toLowerCase() === want); };
+
+// The ban list (songs and producers that never play) is also kept in this browser, so a new room you host starts
+// with it. It's sent once per room, and only if that room's list is still empty.
+const BANS_KEY = "vmq:bans";
+function setBans(change) {
+  const f = state.settings.filters;
+  const bans = { banSongs: f.banSongs || [], banProducers: f.banProducers || [], ...change };
+  try { localStorage.setItem(BANS_KEY, JSON.stringify(bans)); } catch { /* storage off */ }
+  send({ t: "settings", settings: { filters: bans } });
+}
+let bansRestoredFor = null;
+function restoreBans() {
+  if (!isHost() || state.phase !== "lobby" || bansRestoredFor === state.code) return;
+  bansRestoredFor = state.code;
+  const f = state.settings.filters;
+  if ((f.banSongs || []).length || (f.banProducers || []).length) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(BANS_KEY) || "null"); } catch { /* storage off */ }
+  if (saved && ((saved.banSongs || []).length || (saved.banProducers || []).length)) {
+    send({ t: "settings", settings: { filters: { banSongs: saved.banSongs || [], banProducers: saved.banProducers || [] } } });
+  }
+}
+let banIndex = null;
+const songById = () => { if (banIndex?.list !== songList) banIndex = { list: songList, byId: new Map(songList.map((e) => [e.i, e])), index: buildIndex(songList) }; return banIndex; };
+const songLabel = (e) => { const t = shownTitles(e); return `${t.first}${e.ar ? ` (${e.ar})` : ""}`; };
 
 function renderLobby() {
   const s = state.settings;
@@ -551,19 +577,34 @@ function renderLobby() {
           } }),
         h("datalist", { id: "singer-list" })),
       h("h3", { class: "section-label" }, "Favorite producers"),
-      h("p", { class: "muted small" }, "Mix in songs by producers you pick, from any rank, alongside the songs above."),
-      h("div", { class: "settings-grid" }, num("favPercent", "Share of songs from favorites, %", { min: 0, max: 100 })),
+      h("p", { class: "muted small" }, "Give producers their own share of the songs, from any rank. Exactly that share of each game's songs is theirs; the other songs come from the pools above and never include them."),
+      h("div", { class: "fav-list", id: "fav-shares" }),
       h("div", { class: "vocalists", id: "fav-producers" }),
       h("label", { class: "setting singer-add", id: "producer-add" }, h("span", {}, "Add any producer from the bank (type to search)"),
         h("input", { type: "text", list: "producer-list", id: "producer-input", placeholder: "e.g. iyowa, PinocchioP…", autocomplete: "off",
           onchange: (e) => {
-            const want = e.target.value.trim().toLowerCase();
-            const name = allProducers().find((v) => v.toLowerCase() === want);
+            const name = producerNamed(e.target.value);
             if (!name || !isHost()) return;
             e.target.value = "";
             setFavs(new Set([...(state.settings.filters.favProducers || []), name]));
           } }),
         h("datalist", { id: "producer-list" })),
+      h("h3", { class: "section-label" }, "Ban list"),
+      h("p", { class: "muted small" }, "These songs, and every song by these producers, never play. Your browser remembers the list for rooms you host."),
+      h("div", { class: "vocalists", id: "ban-producers" }),
+      h("div", { class: "vocalists", id: "ban-songs" }),
+      h("div", { class: "settings-grid ban-add", id: "ban-add" },
+        h("label", { class: "setting" }, h("span", {}, "Ban a producer (type to search)"),
+          h("input", { type: "text", list: "producer-list", placeholder: "producer name", autocomplete: "off",
+            onchange: (e) => {
+              const name = producerNamed(e.target.value);
+              if (!name || !isHost()) return;
+              e.target.value = "";
+              setBans({ banProducers: [...new Set([...(state.settings.filters.banProducers || []), name])] });
+            } })),
+        h("div", { class: "setting ban-song" }, h("span", {}, "Ban a song (type to search)"),
+          h("input", { type: "text", id: "ban-song-input", placeholder: "song title", autocomplete: "off", oninput: showBanResults }),
+          h("div", { class: "ban-results", id: "ban-results" }))),
       h("h3", { class: "section-label" }, "Clip"),
       h("div", { class: "settings-grid" }, CLIP_FIELDS.map(([k, label]) => num(k, label))),
       h("div", { class: "mode-box" },
@@ -613,11 +654,31 @@ function renderLobby() {
         send({ t: "settings", settings: { filters: { vocalists: [...next] } } });
       } }, v)));
   const favs = new Set(s.filters.favProducers || []);
+  const shares = s.favShares || {};
+  const favTotal = [...favs].reduce((a, n) => a + (Number(shares[n]) || 0), 0);
+  $("#fav-shares").replaceChildren(...[...favs].map((name) => h("div", { class: "fav-row" },
+      h("span", { class: "fav-name" }, name),
+      h("input", { type: "number", min: 0, max: 100, value: shares[name] ?? 0, disabled: !host, "aria-label": `Share of songs by ${name}, %`,
+        onchange: (e) => isHost() && send({ t: "settings", settings: { favShares: { ...shares, [name]: Number(e.target.value) } } }) }),
+      h("span", { class: "muted small" }, "% of songs"),
+      host ? h("button", { class: "chip", title: `Remove ${name}`, onclick: () => { const next = new Set(favs); next.delete(name); setFavs(next); } }, "Remove") : null)),
+    favs.size ? h("p", { class: `muted small${favTotal > 100 ? " form-error" : ""}` }, favTotal > 100
+      ? `These add up to ${favTotal} %, so they're scaled down to fit 100 %: only these producers will play.`
+      : `${favTotal} % from these producers, ${100 - favTotal} % from the pools.`) : "");
+  const suggest = allProducers().filter((v) => !favs.has(v) && !(s.filters.banProducers || []).includes(v)).slice(0, 16);
   $("#fav-producers").replaceChildren(
-    h("span", { class: "muted small" }, favs.size ? "Favorites: " : "Pick favorites: "),
-    ...[...new Set([...favs, ...allProducers().slice(0, 16)])].map((v) => h("button", {
-      class: `chip ${favs.has(v) ? "on" : ""}`, disabled: !host,
-      onclick: () => { const next = new Set(favs); if (next.has(v)) next.delete(v); else next.add(v); setFavs(next); } }, v)));
+    h("span", { class: "muted small" }, host ? "Add: " : ""),
+    ...(host ? suggest.map((v) => h("button", { class: "chip", onclick: () => setFavs(new Set([...favs, v])) }, `+ ${v}`)) : []));
+  $("#fav-producers").hidden = !host;
+  restoreBans();
+  const banP = s.filters.banProducers || [], banS = s.filters.banSongs || [];
+  const unban = (label, fn) => h("button", { class: "chip on", disabled: !host, title: host ? "Take off the ban list" : "", onclick: fn }, host ? `${label} ✕` : label);
+  $("#ban-producers").replaceChildren(h("span", { class: "muted small" }, banP.length ? "Banned producers: " : "No banned producers."),
+    ...banP.map((n) => unban(n, () => setBans({ banProducers: banP.filter((x) => x !== n) }))));
+  const byId = songById().byId;
+  $("#ban-songs").replaceChildren(h("span", { class: "muted small" }, banS.length ? "Banned songs: " : "No banned songs."),
+    ...banS.map((id) => unban(byId.has(id) ? songLabel(byId.get(id)) : `song #${id}`, () => setBans({ banSongs: banS.filter((x) => x !== id) }))));
+  $("#ban-add").hidden = !host;
   const prods = allProducers();
   const pl = $("#producer-list");
   if (pl.dataset.n !== String(prods.length)) { pl.dataset.n = prods.length; pl.replaceChildren(...prods.map((v) => h("option", { value: v }))); }
@@ -645,16 +706,28 @@ function renderLobby() {
 // How many banked songs the lobby's pools and filters can pick from, asked from the server when they change.
 let matchCount = { key: null, n: null };
 let matchAsking = null;
-const matchKey = (s) => JSON.stringify([s.poolMode, s.odds, s.filters, s.favPercent]);
+const matchKey = (s) => JSON.stringify([s.poolMode, s.odds, s.filters, s.favShares]);
 function refreshMatchCount(s) {
   const key = matchKey(s);
   if (matchCount.key === key || matchAsking === key) return;
   matchAsking = key;
-  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ poolMode: s.poolMode, odds: s.odds, filters: s.filters, favPercent: s.favPercent }) })
+  fetch(`${API}/bank/count`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ poolMode: s.poolMode, odds: s.odds, filters: s.filters, favShares: s.favShares }) })
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => { if (data && matchAsking === key) { matchCount = { key, n: data.n }; if (state?.phase === "lobby") renderLobby(); } })
     .catch(() => {})
     .finally(() => { if (matchAsking === key) matchAsking = null; });
+}
+
+// Songs matching what's typed in the ban box; click one to ban it.
+function showBanResults() {
+  const q = $("#ban-song-input").value;
+  const banned = new Set(state.settings.filters.banSongs || []);
+  const hits = q.trim() ? search(songById().index, q, 8).filter((x) => !banned.has(x.entry.i)) : [];
+  $("#ban-results").replaceChildren(...hits.map(({ entry }) => h("button", { class: "ban-hit", onclick: () => {
+    $("#ban-song-input").value = "";
+    $("#ban-results").replaceChildren();
+    setBans({ banSongs: [...banned, entry.i] });
+  } }, songLabel(entry))));
 }
 
 function showRankLabel() {
@@ -808,6 +881,13 @@ function renderAnswer() {
       ` of players have gotten this one (${fmt(a.stats.solves)} of ${fmt(a.stats.tries)}, over ${fmt(a.stats.plays)} ${a.stats.plays === 1 ? "game" : "games"})`) : null,
     h("div", { class: "row" },
       h("a", { href: `https://vocadb.net/S/${a.id}`, target: "_blank", rel: "noopener" }, "VocaDB"),
+      isHost() ? ((state.settings.filters.banSongs || []).includes(a.id)
+        ? h("span", { class: "muted small" }, "On the ban list")
+        : h("button", { class: "btn small", title: "This song won't play again in this room", onclick: () => {
+          const f = state.settings.filters;
+          try { localStorage.setItem(BANS_KEY, JSON.stringify({ banSongs: [...(f.banSongs || []), a.id], banProducers: f.banProducers || [] })); } catch { /* storage off */ }
+          send({ t: "ban", songId: a.id });
+        } }, "Ban this song")) : null,
       watch ? h("a", { href: watch.svc === "nico" ? `https://www.nicovideo.jp/watch/${watch.id}` : `https://youtu.be/${watch.id}`, target: "_blank", rel: "noopener" }, watch.svc === "nico" ? "Watch on NicoNico" : "Watch on YouTube") : null),
     h("div", { class: "row" }, ...actions)));
 }

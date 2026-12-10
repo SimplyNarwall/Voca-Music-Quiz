@@ -195,7 +195,7 @@ if (firstTime || upkeep || args.includes("--favorites")) {
     say(`Adding every song by ${names.join(", ")}`);
     const favs = await fromVocaDB("the favorite producers' songs", async () => producerSongs(names, { youtubeKey: await youtubeKey() }));
     await sendSongs(favs);
-    console.log(`${favs.length} songs by favorite producers are in the bank (in the random pool).`);
+    console.log(`${favs.length} songs by favorite producers are in the bank. They play from the ranked pools and when a lobby picks them as favorites (not from the random pool).`);
   }
 }
 if (moreRandom) {

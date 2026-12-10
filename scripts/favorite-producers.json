@@ -1,4 +1,9 @@
 {
-  "about": "Every original song by these producers is added to the bank (random pool) on each build and --upkeep. Use the names as VocaDB writes them. Add a producer here, then run: node scripts/setup.mjs --favorites",
-  "producers": ["iyowa", "sasakure.UK", "PinocchioP", "frog96"]
+  "about": "Every original song by these producers is added to the bank on each build and --upkeep, so a lobby can pick them as favorites at any rank. They are kept out of the random pool (it would be mostly theirs otherwise). Use the names as VocaDB writes them. Add a producer here, then run: node scripts/setup.mjs --favorites (and redeploy, so the site knows the list)",
+  "producers": [
+    "iyowa",
+    "sasakure.UK",
+    "PinocchioP",
+    "frog96"
+  ]
 }
