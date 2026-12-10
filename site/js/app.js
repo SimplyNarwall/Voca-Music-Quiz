@@ -4,7 +4,7 @@
 
 import CONFIG from "./config.js";
 import { buildIndex, search, shownTitles, highlightParts } from "./picker.js";
-import { ClipPlayer } from "./player.js";
+import { ClipPlayer, IOS } from "./player.js";
 
 const params = new URLSearchParams(location.search);
 const API = (params.get("api") || CONFIG.apiBase || "").replace(/\/$/, "") + "/api";
@@ -88,7 +88,7 @@ document.addEventListener("visibilitychange", async () => {
   const r = state.round;
   const want = r.useIdx ?? 0;
   const at = r.media.findIndex((m) => m.svc === player.current?.svc && m.id === player.current?.id);
-  if (["loading", "round"].includes(state.phase) && mediaOk && at > want) {
+  if (!IOS && ["loading", "round"].includes(state.phase) && mediaOk && at > want) {
     const key = mediaKey;
     const ok = await player.load([r.media[want], ...r.media.filter((_, i) => i !== want)], r.offset);
     if (key !== mediaKey) return;
@@ -404,7 +404,11 @@ function syncMedia() {
   // the server picks another song if it won't play for anyone.
   if (state.phase === "break" && r.next) {
     const key = clipKey(r.next.media, r.next.offset);
-    if (key !== preKey) {
+    if (key !== preKey && IOS) {
+      // One player only (see IOS in player.js): tell the server not to wait for this device's vote.
+      preKey = key;
+      send({ t: "preloaded", key: r.next.key, skip: true });
+    } else if (key !== preKey) {
       preKey = key;
       pre.comments = comments;
       const serverKey = r.next.key;
@@ -946,7 +950,8 @@ function tick() {
     const note = $("#stage-note");
     if (!mediaOk) showVeil("This clip won't play here. Use the hints!");
     else veil.hidden = true;
-    note.textContent = clickWait && now < r.endsAt ? "🔇 Your browser blocked the sound. Click here (the video area) to start it."
+    note.textContent = clickWait && now < r.endsAt ? (IOS ? "🔇 Tap here (the video area) to turn on sound. On iPhone this should only be needed once per game."
+      : "🔇 Your browser blocked the sound. Click here (the video area) to start it.")
       : !mediaOk || videoShown ? "" : now < r.startedAt ? "Get ready…" : "🎵 Listen…";
     if (videoShown) media.style.filter = `blur(${(BLUR_END + (BLUR_START - BLUR_END) * (blurAt > 0 ? frac / blurAt : 0)).toFixed(1)}px)`;
     else hideMediaNow(media);

@@ -36,6 +36,12 @@ if (debug) {
   };
   document.body.append(btn);
 }
+// iPhone and iPad (iPadOS says it's a Mac, but Macs have no touch screen). Safari there only lets a video play with
+// sound after a tap inside that video's own player, and NicoNico needs a fresh player (a new iframe) for every song,
+// so every song would ask for a tap. YouTube's player is made once and reused for every song, so after one tap it
+// keeps its sound. So these devices try YouTube first and keep a single player (no buffering the next song ahead).
+export const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 let nicoPlayerSeq = 0;          // shared, so two players on the page never answer each other's messages
 let ytApi = null;               // YouTube's script loads once for the whole page
 function loadYTApi() {
@@ -67,7 +73,8 @@ export class ClipPlayer {
     this.lastError = null;
     const token = ++this.loadToken;
     this.stop();
-    for (const m of media || []) {
+    const list = IOS ? [...(media || []).filter((m) => m.svc === "yt"), ...(media || []).filter((m) => m.svc !== "yt")] : media || [];
+    for (const m of list) {
       if (token !== this.loadToken) return false;
       try {
         log("trying", m.svc, m.id, "at", offset);

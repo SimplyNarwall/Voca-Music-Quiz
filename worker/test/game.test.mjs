@@ -177,6 +177,21 @@ test("if the buffered next song won't play for anyone, another one is picked dur
   assert.notDeepEqual(second.media, first.media);
 });
 
+test("an iPhone that skips buffering ahead doesn't block or force a swap", async () => {
+  const f = await twoPlayers({ mode: "ladder", rounds: 5 });
+  await playToBreak(f);
+  const first = f.last(1).round.next;
+  f.game.message(1, { t: "preloaded", key: first.key, skip: true });
+  f.game.message(2, { t: "preloaded", key: first.key, ok: false });
+  await f.flush();
+  assert.notEqual(f.last(1).round.next.key, first.key);   // the one real vote said it won't play
+  const second = f.last(1).round.next;
+  f.game.message(1, { t: "preloaded", key: second.key, skip: true });
+  f.game.message(2, { t: "preloaded", key: second.key, skip: true });
+  await f.flush();
+  assert.equal(f.last(1).round.next.key, second.key);    // no votes: keep it
+});
+
 test("battle royale: a missed song costs a life, even if everyone missed", async () => {
   const f = await twoPlayers({ mode: "royale", lives: 2 });
   const round = async (guessers) => {

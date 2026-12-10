@@ -438,9 +438,11 @@ export class RoomGame {
     const n = this.next;
     if (this.phase !== "break" || !n || msg.key !== n.key) return;
     // A tab in the background often can't start NicoNico, so its results don't count as votes or failures.
-    n.results.set(p.id, { idx: msg.ok === false ? -1 : mediaIndex(msg.idx), hidden: !!msg.hidden });
+    // skip: an iPhone/iPad doesn't buffer ahead (it reuses one player so sound stays unlocked), so it has no vote.
+    n.results.set(p.id, msg.skip ? { skip: true } : { idx: msg.ok === false ? -1 : mediaIndex(msg.idx), hidden: !!msg.hidden });
     const waiting = [...this.players.values()].filter((q) => q.connected && (q.role === "player" || q.role === "spectator") && !n.results.has(q.id));
-    if (!waiting.length && !trusted([...n.results.values()]).some((x) => x.idx >= 0) && n.swaps < MAX_SWAPS) {
+    const votes = [...n.results.values()].filter((x) => !x.skip);
+    if (!waiting.length && votes.length && !trusted(votes).some((x) => x.idx >= 0) && n.swaps < MAX_SWAPS) {
       this.system("The next clip wouldn't play for anyone, so I picked another song.");
       this.io.recordFailure?.(n.song.id);
       this.retrySlot = n.slot;   // the replacement takes the same turn (a favorite's, or the pools')
